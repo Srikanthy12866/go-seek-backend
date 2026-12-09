@@ -77,6 +77,15 @@ public class TicketController {
     }
 
     /**
+     * Publicly visible Top Issues / Top Noted tickets highlighted by Administrators.
+     */
+    @GetMapping("/highlighted")
+    public List<TicketResponse> getHighlightedTickets(
+            @RequestParam(required = false) String source) {
+        return ticketService.getHighlightedTickets(source);
+    }
+
+    /**
      * Public single-ticket status tracker by reference code (sanitized, no raw PII/telemetry).
      */
     @GetMapping("/track/{code}")
@@ -103,6 +112,22 @@ public class TicketController {
         String callerEmail = requireAuthenticatedEmail(authentication);
         boolean isAdmin = hasAdminRole(authentication);
         return ticketService.updateStatus(id, status, callerEmail, isAdmin);
+    }
+
+    @PatchMapping("/{id}/highlight")
+    @PreAuthorize("hasRole('ADMIN')")
+    public TicketResponse updateHighlight(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> body,
+            Authentication authentication) {
+        Object rawHighlighted = body.get("highlighted");
+        boolean highlighted = rawHighlighted instanceof Boolean b
+                ? b
+                : rawHighlighted != null && Boolean.parseBoolean(String.valueOf(rawHighlighted));
+        String label = body.get("highlightLabel") != null ? String.valueOf(body.get("highlightLabel")) : "TOP_ISSUE";
+        String callerEmail = requireAuthenticatedEmail(authentication);
+        boolean isAdmin = hasAdminRole(authentication);
+        return ticketService.updateHighlight(id, highlighted, label, callerEmail, isAdmin);
     }
 
     private String requireAuthenticatedEmail(Authentication authentication) {

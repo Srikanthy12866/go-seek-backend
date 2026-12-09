@@ -14,6 +14,9 @@ public record TicketResponse(
         String priority,
         String status,
         String systemInfo,
+        boolean highlighted,
+        String highlightLabel,
+        Instant highlightedAt,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -29,13 +32,16 @@ public record TicketResponse(
                 t.getPriority(),
                 t.getStatus(),
                 t.getSystemInfo(),
+                t.isHighlighted(),
+                t.getHighlightLabel(),
+                t.getHighlightedAt(),
                 t.getCreatedAt(),
                 t.getUpdatedAt()
         );
     }
 
     /**
-     * Redacted view for unauthenticated public ticket code tracking:
+     * Redacted view for unauthenticated public ticket code tracking and public highlighted top issues:
      * masks reporter email and omits raw hardware diagnostics.
      */
     public static TicketResponse publicView(Ticket t) {
@@ -50,6 +56,9 @@ public record TicketResponse(
                 t.getPriority(),
                 t.getStatus(),
                 null,
+                t.isHighlighted(),
+                t.getHighlightLabel(),
+                t.getHighlightedAt(),
                 t.getCreatedAt(),
                 t.getUpdatedAt()
         );

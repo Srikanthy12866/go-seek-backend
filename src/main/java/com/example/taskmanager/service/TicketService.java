@@ -165,4 +165,50 @@ public class TicketService {
         ticket.setStatus(normalizedStatus);
         return TicketResponse.from(ticketRepository.save(ticket));
     }
+
+    @Transactional(readOnly = true)
+    public List<TicketResponse> getHighlightedTickets(String source) {
+        List<Ticket> list = ticketRepository.findByHighlightedTrueOrderByHighlightedAtDescCreatedAtDesc();
+        return filterTickets(list, source, null, null).stream()
+                .map(TicketResponse::publicView)
+                .toList();
+    }
+
+    @Transactional
+    public TicketResponse updateHighlight(
+            Long id,
+            boolean highlighted,
+            String highlightLabel,
+            String callerEmail,
+            boolean isAdmin) {
+        if (!isAdmin) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Only administrators can highlight tickets");
+        }
+
+        Ticket ticket = ticketRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found"));
+
+        if (highlighted) {
+            String normalizedLabel = (highlightLabel == null || highlightLabel.isBlank())
+                    ? "TOP_ISSUE"
+                    : highlightLabel.trim().toUpperCase().replace(" ", "_");
+            if (!List.of("TOP_ISSUE", "TOP_NOTED").contains(normalizedLabel)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Invalid highlightLabel. Allowed values: TOP_ISSUE, TOP_NOTED"
+                );
+            }
+            ticket.setHighlighted(true);
+            ticket.setHighlightLabel(normalizedLabel);
+            ticket.setHighlightedAt(Instant.now());
+            ticket.setHighlightedBy(callerEmail != null ? callerEmail.trim().toLowerCase() : "admin");
+        } else {
+            ticket.setHighlighted(false);
+            ticket.setHighlightLabel(null);
+            ticket.setHighlightedAt(null);
+            ticket.setHighlightedBy(null);
+        }
+
+        return TicketResponse.from(ticketRepository.save(ticket));
+    }
 }

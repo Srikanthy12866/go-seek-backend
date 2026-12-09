@@ -9,5 +9,6 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
     List<Ticket> findAllByOrderByCreatedAtDesc();
     List<Ticket> findByAppSourceOrderByCreatedAtDesc(String appSource);
     List<Ticket> findByUserEmailOrderByCreatedAtDesc(String userEmail);
+    List<Ticket> findByHighlightedTrueOrderByHighlightedAtDescCreatedAtDesc();
     Optional<Ticket> findByTicketCode(String ticketCode);
 }

@@ -152,5 +152,62 @@ class TaskManagerApplicationTests {
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.provider").value("none"))
                 .andExpect(jsonPath("$.delivered").value(false));
+
+        // 11. Admin can highlight a ticket as TOP_ISSUE and all users can view it publicly (masked PII)
+        mockMvc.perform(patch("/api/tickets/" + aliceTicketId + "/highlight")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"highlighted\":true,\"highlightLabel\":\"TOP_ISSUE\"}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/tickets/" + aliceTicketId + "/highlight")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"highlighted\":true,\"highlightLabel\":\"TOP_ISSUE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.highlighted").value(true))
+                .andExpect(jsonPath("$.highlightLabel").value("TOP_ISSUE"));
+
+        mockMvc.perform(get("/api/tickets/highlighted"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].ticketCode").value(aliceCode))
+                .andExpect(jsonPath("$[0].highlighted").value(true))
+                .andExpect(jsonPath("$[0].highlightLabel").value("TOP_ISSUE"))
+                .andExpect(jsonPath("$[0].userEmail", containsString("***@example.com")))
+                .andExpect(jsonPath("$[0].systemInfo", nullValue()));
+
+        // 12. Admin dashboard analytics endpoint enforces RBAC and returns aggregated metrics
+        mockMvc.perform(get("/api/admin/dashboard")
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/admin/dashboard")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.totalTickets").value(2))
+                .andExpect(jsonPath("$.summary.highlightedTickets").value(1))
+                .andExpect(jsonPath("$.highlightedTickets", hasSize(1)))
+                .andExpect(jsonPath("$.accessDetails.adminEmail").value("srikanthy12866@gmail.com"))
+                .andExpect(jsonPath("$.applications", hasSize(4)));
+
+        // 13. Admin can switch label to TOP_NOTED and later remove highlight
+        mockMvc.perform(patch("/api/tickets/" + aliceTicketId + "/highlight")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"highlighted\":true,\"highlightLabel\":\"TOP_NOTED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.highlightLabel").value("TOP_NOTED"));
+
+        mockMvc.perform(patch("/api/tickets/" + aliceTicketId + "/highlight")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"highlighted\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.highlighted").value(false));
+
+        mockMvc.perform(get("/api/tickets/highlighted"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
     }
 }

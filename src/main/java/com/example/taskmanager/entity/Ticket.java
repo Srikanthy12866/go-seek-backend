@@ -42,6 +42,18 @@ public class Ticket {
     @Column(columnDefinition = "TEXT")
     private String systemInfo; // Diagnostics telemetry data if from Go-Seek
 
+    @Column(name = "highlighted")
+    private Boolean highlighted = Boolean.FALSE;
+
+    @Column(name = "highlight_label", length = 40)
+    private String highlightLabel; // TOP_ISSUE or TOP_NOTED
+
+    @Column(name = "highlighted_at")
+    private Instant highlightedAt;
+
+    @Column(name = "highlighted_by", length = 190)
+    private String highlightedBy;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -83,6 +95,14 @@ public class Ticket {
     public void setStatus(String status) { this.status = status; }
     public String getSystemInfo() { return systemInfo; }
     public void setSystemInfo(String systemInfo) { this.systemInfo = systemInfo; }
+    public boolean isHighlighted() { return Boolean.TRUE.equals(highlighted); }
+    public void setHighlighted(Boolean highlighted) { this.highlighted = Boolean.TRUE.equals(highlighted); }
+    public String getHighlightLabel() { return highlightLabel; }
+    public void setHighlightLabel(String highlightLabel) { this.highlightLabel = highlightLabel; }
+    public Instant getHighlightedAt() { return highlightedAt; }
+    public void setHighlightedAt(Instant highlightedAt) { this.highlightedAt = highlightedAt; }
+    public String getHighlightedBy() { return highlightedBy; }
+    public void setHighlightedBy(String highlightedBy) { this.highlightedBy = highlightedBy; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
