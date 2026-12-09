@@ -17,6 +17,7 @@ public record TicketResponse(
         boolean highlighted,
         String highlightLabel,
         Instant highlightedAt,
+        String resolvedVersion,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -35,6 +36,7 @@ public record TicketResponse(
                 t.isHighlighted(),
                 t.getHighlightLabel(),
                 t.getHighlightedAt(),
+                t.getResolvedVersion(),
                 t.getCreatedAt(),
                 t.getUpdatedAt()
         );
@@ -59,6 +61,7 @@ public record TicketResponse(
                 t.isHighlighted(),
                 t.getHighlightLabel(),
                 t.getHighlightedAt(),
+                t.getResolvedVersion(),
                 t.getCreatedAt(),
                 t.getUpdatedAt()
         );

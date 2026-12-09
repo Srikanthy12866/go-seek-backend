@@ -1,5 +1,11 @@
 package com.example.taskmanager;
 
+import com.example.taskmanager.client.AuthServiceClient;
+import com.example.taskmanager.dto.ProvisionUserRequest;
+import com.example.taskmanager.dto.ProvisionUserResponse;
+import com.example.taskmanager.dto.UserDto;
+import com.example.taskmanager.entity.ChatMessage;
+import com.example.taskmanager.repository.ChatMessageRepository;
 import com.example.taskmanager.security.JwtService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -7,14 +13,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.time.Instant;
+import java.util.List;
+
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -44,6 +57,12 @@ class TaskManagerApplicationTests {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private ChatMessageRepository chatMessageRepository;
+
+    @MockBean
+    private AuthServiceClient authServiceClient;
 
     @Test
     void contextLoads() {
@@ -163,19 +182,25 @@ class TaskManagerApplicationTests {
         mockMvc.perform(patch("/api/tickets/" + aliceTicketId + "/highlight")
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"highlighted\":true,\"highlightLabel\":\"TOP_ISSUE\"}"))
+                        .content("{\"highlighted\":true,\"highlightLabel\":\"TOP_ISSUE\",\"resolvedVersion\":\"v1.0.2\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.highlighted").value(true))
-                .andExpect(jsonPath("$.highlightLabel").value("TOP_ISSUE"));
+                .andExpect(jsonPath("$.highlightLabel").value("TOP_ISSUE"))
+                .andExpect(jsonPath("$.resolvedVersion").value("v1.0.2"));
 
-        mockMvc.perform(get("/api/tickets/highlighted"))
+        mockMvc.perform(get("/api/tickets/highlighted").param("source", "Go-Seek"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].ticketCode").value(aliceCode))
                 .andExpect(jsonPath("$[0].highlighted").value(true))
                 .andExpect(jsonPath("$[0].highlightLabel").value("TOP_ISSUE"))
+                .andExpect(jsonPath("$[0].resolvedVersion").value("v1.0.2"))
                 .andExpect(jsonPath("$[0].userEmail", containsString("***@example.com")))
                 .andExpect(jsonPath("$[0].systemInfo", nullValue()));
+
+        mockMvc.perform(get("/api/tickets/highlighted").param("source", "Portfolio"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
 
         // 12. Admin dashboard analytics endpoint enforces RBAC and returns aggregated metrics
         mockMvc.perform(get("/api/admin/dashboard")
@@ -209,5 +234,139 @@ class TaskManagerApplicationTests {
         mockMvc.perform(get("/api/tickets/highlighted"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void contactAcceptRejectAndEncryptedChatFlow() throws Exception {
+        Instant clientCreatedAt = Instant.parse("2026-12-09T09:00:00Z");
+        String adminToken = jwtService.generateToken("srikanthy12866@gmail.com", "ADMIN", "Srikanth Admin", 1L, clientCreatedAt);
+        String newClientToken = jwtService.generateToken("newclient@example.com", "USER", "New Client", 55L, clientCreatedAt);
+
+        // 1. Submit three contact inquiries publicly
+        MvcResult c1 = mockMvc.perform(post("/api/contact")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"New Client","email":"newclient@example.com","subject":"AI Partnership","message":"Let us build together."}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long newClientContactId = objectMapper.readTree(c1.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult c2 = mockMvc.perform(post("/api/contact")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Existing User","email":"existing@example.com","subject":"Consulting","message":"Need architecture help."}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long existingContactId = objectMapper.readTree(c2.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult c3 = mockMvc.perform(post("/api/contact")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"Declined Offer","email":"declined@example.com","subject":"Spam Offer","message":"Generic offer."}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long rejectedContactId = objectMapper.readTree(c3.getResponse().getContentAsString()).get("id").asLong();
+
+        // 2. Non-admin is forbidden from accepting or rejecting inquiries
+        mockMvc.perform(post("/api/contact/" + newClientContactId + "/accept")
+                        .header("Authorization", "Bearer " + newClientToken))
+                .andExpect(status().isForbidden());
+
+        // 3. Admin accepts inquiry for a user NOT present -> creates account and shares credentials
+        when(authServiceClient.provisionUser(any(ProvisionUserRequest.class)))
+                .thenReturn(new ProvisionUserResponse(
+                        true,
+                        "TempSecret#9921",
+                        new UserDto(55L, "New Client", "newclient@example.com", "USER", clientCreatedAt)
+                ));
+
+        MvcResult acceptNew = mockMvc.perform(post("/api/contact/" + newClientContactId + "/accept")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userCreated").value(true))
+                .andExpect(jsonPath("$.credentialsShared").value(true))
+                .andExpect(jsonPath("$.contact.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.threadId").isNumber())
+                .andReturn();
+        long threadId = objectMapper.readTree(acceptNew.getResponse().getContentAsString()).get("threadId").asLong();
+
+        // 4. Admin accepts inquiry for an ALREADY registered user -> does NOT share credentials
+        when(authServiceClient.provisionUser(any(ProvisionUserRequest.class)))
+                .thenReturn(new ProvisionUserResponse(
+                        false,
+                        null,
+                        new UserDto(77L, "Existing User", "existing@example.com", "USER", clientCreatedAt)
+                ));
+
+        mockMvc.perform(post("/api/contact/" + existingContactId + "/accept")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userCreated").value(false))
+                .andExpect(jsonPath("$.credentialsShared").value(false))
+                .andExpect(jsonPath("$.contact.status").value("ACCEPTED"));
+
+        // 5. Admin removes/rejects inquiry -> politely rejects and deletes record
+        mockMvc.perform(post("/api/contact/" + rejectedContactId + "/reject")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.removed").value(true))
+                .andExpect(jsonPath("$.action").value("REJECTED"));
+
+        mockMvc.perform(get("/api/contact").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)));
+
+        // 6. Encrypted chat: user sends message -> stored encrypted in DB (no plaintext), decrypted on read
+        String userPlaintext = "Hello Srikanth, excited to collaborate on the new system!";
+        mockMvc.perform(post("/api/chat/my/messages")
+                        .header("Authorization", "Bearer " + newClientToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"" + userPlaintext + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.message.content").value(userPlaintext))
+                .andExpect(jsonPath("$.notifiedParties", hasSize(2)));
+
+        List<ChatMessage> storedRows = chatMessageRepository.findByThreadIdOrderByCreatedAtAsc(threadId);
+        assertFalse(storedRows.isEmpty());
+        assertFalse(storedRows.get(0).getEncryptedContent().contains("collaborate"));
+
+        // Admin sees unread notification, opens thread (decrypts), and replies
+        mockMvc.perform(get("/api/chat/notifications/unread")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(1));
+
+        mockMvc.perform(get("/api/chat/admin/threads/" + threadId + "/messages")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages", hasSize(1)))
+                .andExpect(jsonPath("$.messages[0].content").value(userPlaintext));
+
+        String adminReply = "Welcome aboard! Let us schedule our kickoff call.";
+        mockMvc.perform(post("/api/chat/admin/threads/" + threadId + "/messages")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"" + adminReply + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.message.content").value(adminReply));
+
+        // User sees unread count = 1, then reads decrypted thread (resets unread to 0)
+        mockMvc.perform(get("/api/chat/notifications/unread")
+                        .header("Authorization", "Bearer " + newClientToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(1));
+
+        mockMvc.perform(get("/api/chat/my")
+                        .header("Authorization", "Bearer " + newClientToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages", hasSize(2)))
+                .andExpect(jsonPath("$.messages[1].content").value(adminReply));
+
+        mockMvc.perform(get("/api/chat/admin/threads")
+                        .header("Authorization", "Bearer " + newClientToken))
+                .andExpect(status().isForbidden());
     }
 }

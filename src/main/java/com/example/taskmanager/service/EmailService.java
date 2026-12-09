@@ -261,10 +261,192 @@ public class EmailService {
         return deliverEmail("[Go-Seek] Test notification", body, caller);
     }
 
-    private DeliveryResult deliverEmail(String subject, String content, String replyTo) {
-        log.info("Preparing to send email via {} to {}: {}", resolvedProvider, recipients, subject);
+    public DeliveryResult sendDirectEmail(String toEmail, String subject, String content, String replyTo) {
+        if (toEmail == null || toEmail.isBlank()) {
+            return new DeliveryResult(false, resolvedProvider, "no recipient");
+        }
+        return deliverEmail(List.of(toEmail.trim()), subject, content, replyTo);
+    }
 
-        if (recipients.isEmpty()) {
+    public DeliveryResult sendProposalAcceptedEmail(
+            ContactMessage msg,
+            boolean userCreated,
+            String temporaryPassword,
+            String portalUrl) {
+        String subject = "[Proposal Accepted] Welcome to Srikanth's Portal — "
+                + (msg.getSubject() != null ? msg.getSubject() : "Collaboration Request");
+
+        String credentialsSection;
+        if (userCreated && temporaryPassword != null && !temporaryPassword.isBlank()) {
+            credentialsSection = String.format(
+                    """
+                    A new account has been created for you so you can sign in and chat directly with me:
+
+                    Portal URL:         %s
+                    Login Email:        %s
+                    Temporary Password: %s
+
+                    Please sign in and keep your credentials secure. You can start an encrypted chat right away from the Chat page!
+                    """,
+                    portalUrl,
+                    msg.getEmail(),
+                    temporaryPassword
+            );
+        } else {
+            credentialsSection = String.format(
+                    """
+                    Your account (%s) is already active in the application, so you can sign in with your existing credentials at:
+                    %s
+
+                    Once signed in, open the Chat section to communicate directly with me in our encrypted chat room.
+                    """,
+                    msg.getEmail(),
+                    portalUrl
+            );
+        }
+
+        String body = String.format(
+                """
+                Hello %s,
+
+                Great news! Your inquiry / proposal ("%s") has been accepted.
+
+                %s
+                Looking forward to collaborating with you!
+
+                Best regards,
+                Srikanth Yepalagunta
+                """,
+                msg.getName(),
+                msg.getSubject() != null ? msg.getSubject() : "General Inquiry",
+                credentialsSection
+        );
+
+        DeliveryResult userResult = sendDirectEmail(msg.getEmail(), subject, body, fromEmail);
+
+        // Notify admin as well
+        String adminBody = String.format(
+                "You accepted inquiry #%d from %s (%s).\nAccount auto-created: %s\nUser email delivery: %s (%s)",
+                msg.getId(), msg.getName(), msg.getEmail(), userCreated ? "YES" : "NO (already existed)",
+                userResult.delivered() ? "DELIVERED" : "NOT DELIVERED", userResult.detail()
+        );
+        deliverEmail(this.recipients, "[Admin Log] Proposal Accepted — " + msg.getName(), adminBody, msg.getEmail());
+        return userResult;
+    }
+
+    public DeliveryResult sendProposalRejectedEmail(ContactMessage msg) {
+        String subject = "Update regarding your inquiry — "
+                + (msg.getSubject() != null ? msg.getSubject() : "Collaboration Request");
+        String body = String.format(
+                """
+                Hello %s,
+
+                Thank you very much for reaching out and sharing your proposal ("%s").
+
+                After careful consideration, I won't be able to move forward with this offer at the moment due to current priorities and availability. I truly appreciate your time and interest, and I wish you all the best with your project.
+
+                Kind regards,
+                Srikanth Yepalagunta
+                """,
+                msg.getName(),
+                msg.getSubject() != null ? msg.getSubject() : "General Inquiry"
+        );
+
+        DeliveryResult userResult = sendDirectEmail(msg.getEmail(), subject, body, fromEmail);
+
+        String adminBody = String.format(
+                "You declined & removed inquiry #%d from %s (%s).\nPolite rejection email delivery: %s (%s)",
+                msg.getId(), msg.getName(), msg.getEmail(),
+                userResult.delivered() ? "DELIVERED" : "NOT DELIVERED", userResult.detail()
+        );
+        deliverEmail(this.recipients, "[Admin Log] Inquiry Declined — " + msg.getName(), adminBody, msg.getEmail());
+        return userResult;
+    }
+
+    @Async
+    public void sendChatNotificationToBothParties(
+            String senderName,
+            String senderEmail,
+            String senderRole,
+            String participantName,
+            String participantEmail,
+            String messagePreview,
+            String portalUrl) {
+        String snippet = truncate(messagePreview, 240);
+        boolean sentByAdmin = "ADMIN".equalsIgnoreCase(senderRole);
+
+        // 1. Notify the user
+        String userSubject = sentByAdmin
+                ? "[Go-Seek Chat] New reply from Srikanth (Admin)"
+                : "[Go-Seek Chat] Your encrypted message was delivered to Srikanth";
+        String userBody = sentByAdmin
+                ? String.format(
+                """
+                Hello %s,
+
+                You have received a new encrypted message from Srikanth (Admin):
+
+                "%s"
+
+                Open the Chat section at %s to reply securely.
+                """,
+                participantName != null ? participantName : participantEmail,
+                snippet,
+                portalUrl
+        )
+                : String.format(
+                """
+                Hello %s,
+
+                Your encrypted message has been delivered to Srikanth (Admin):
+
+                "%s"
+
+                You will receive a notification as soon as Admin replies. View your conversation at %s.
+                """,
+                participantName != null ? participantName : participantEmail,
+                snippet,
+                portalUrl
+        );
+        sendDirectEmail(participantEmail, userSubject, userBody, fromEmail);
+
+        // 2. Notify the admin
+        String adminSubject = sentByAdmin
+                ? "[Go-Seek Chat] Reply sent to " + (participantName != null ? participantName : participantEmail)
+                : "[Go-Seek Chat] New encrypted message from " + (senderName != null ? senderName : senderEmail);
+        String adminBody = String.format(
+                """
+                Encrypted Chat Activity Notification:
+
+                From: %s (%s) [%s]
+                Thread Participant: %s (%s)
+
+                Message:
+                --------------------------------------------------
+                %s
+                --------------------------------------------------
+
+                Open Admin Console -> Encrypted Chat at %s/admin to respond.
+                """,
+                senderName != null ? senderName : senderEmail,
+                senderEmail,
+                senderRole,
+                participantName != null ? participantName : participantEmail,
+                participantEmail,
+                snippet,
+                portalUrl.replaceAll("/+$", "")
+        );
+        deliverEmail(this.recipients, adminSubject, adminBody, participantEmail);
+    }
+
+    private DeliveryResult deliverEmail(String subject, String content, String replyTo) {
+        return deliverEmail(this.recipients, subject, content, replyTo);
+    }
+
+    private DeliveryResult deliverEmail(List<String> targetRecipients, String subject, String content, String replyTo) {
+        log.info("Preparing to send email via {} to {}: {}", resolvedProvider, targetRecipients, subject);
+
+        if (targetRecipients == null || targetRecipients.isEmpty()) {
             log.warn("No notification recipient emails configured.");
             return new DeliveryResult(false, resolvedProvider, "no recipients");
         }
@@ -277,12 +459,12 @@ public class EmailService {
 
         try {
             switch (resolvedProvider) {
-                case "resend" -> sendViaResend(subject, content, replyTo);
-                case "brevo" -> sendViaBrevo(subject, content, replyTo);
-                case "smtp" -> sendViaSmtp(subject, content, replyTo);
+                case "resend" -> sendViaResend(targetRecipients, subject, content, replyTo);
+                case "brevo" -> sendViaBrevo(targetRecipients, subject, content, replyTo);
+                case "smtp" -> sendViaSmtp(targetRecipients, subject, content, replyTo);
                 default -> throw new IllegalStateException("Unsupported provider: " + resolvedProvider);
             }
-            log.info("Email dispatched via {} to {}", resolvedProvider, recipients);
+            log.info("Email dispatched via {} to {}", resolvedProvider, targetRecipients);
             return new DeliveryResult(true, resolvedProvider, "sent");
         } catch (RestClientResponseException ex) {
             String responseBody = truncate(ex.getResponseBodyAsString(), 500);
@@ -296,10 +478,10 @@ public class EmailService {
         }
     }
 
-    private void sendViaResend(String subject, String content, String replyTo) {
+    private void sendViaResend(List<String> targetRecipients, String subject, String content, String replyTo) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("from", fromName + " <" + resendFrom + ">");
-        payload.put("to", recipients);
+        payload.put("to", targetRecipients);
         payload.put("subject", subject);
         payload.put("text", content);
         if (isValidReplyTo(replyTo)) {
@@ -315,10 +497,10 @@ public class EmailService {
                 .toBodilessEntity();
     }
 
-    private void sendViaBrevo(String subject, String content, String replyTo) {
+    private void sendViaBrevo(List<String> targetRecipients, String subject, String content, String replyTo) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("sender", Map.of("name", fromName, "email", fromEmail));
-        payload.put("to", recipients.stream().map(email -> Map.of("email", email)).toList());
+        payload.put("to", targetRecipients.stream().map(email -> Map.of("email", email)).toList());
         payload.put("subject", subject);
         payload.put("textContent", content);
         if (isValidReplyTo(replyTo)) {
@@ -335,9 +517,9 @@ public class EmailService {
                 .toBodilessEntity();
     }
 
-    private void sendViaSmtp(String subject, String content, String replyTo) {
+    private void sendViaSmtp(List<String> targetRecipients, String subject, String content, String replyTo) {
         SimpleMailMessage mailMessage = new SimpleMailMessage();
-        mailMessage.setTo(recipients.toArray(String[]::new));
+        mailMessage.setTo(targetRecipients.toArray(String[]::new));
         mailMessage.setFrom(fromEmail);
         if (isValidReplyTo(replyTo)) {
             mailMessage.setReplyTo(replyTo.trim());

@@ -51,6 +51,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     String email = claims.getSubject();
                     String role = jwtService.extractRole(claims);
                     String name = jwtService.extractName(claims);
+                    Long userId = jwtService.extractUserId(claims);
+                    java.time.Instant createdAt = jwtService.extractCreatedAt(claims);
 
                     if (email != null && !email.isBlank() && SecurityContextHolder.getContext().getAuthentication() == null) {
                         String normalizedEmail = email.trim().toLowerCase();
@@ -61,7 +63,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         }
 
                         var authentication = new UsernamePasswordAuthenticationToken(normalizedEmail, null, authorities);
-                        authentication.setDetails(name);
+                        authentication.setDetails(new JwtUserDetails(name, userId, createdAt));
                         SecurityContextHolder.getContext().setAuthentication(authentication);
                     }
                 } catch (JwtException | IllegalArgumentException ex) {

@@ -150,6 +150,11 @@ public class TicketService {
 
     @Transactional
     public TicketResponse updateStatus(Long id, String status, String callerEmail, boolean isAdmin) {
+        return updateStatus(id, status, null, callerEmail, isAdmin);
+    }
+
+    @Transactional
+    public TicketResponse updateStatus(Long id, String status, String resolvedVersion, String callerEmail, boolean isAdmin) {
         if (!isAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Only administrators can update ticket status");
         }
@@ -163,6 +168,10 @@ public class TicketService {
         }
 
         ticket.setStatus(normalizedStatus);
+        if (resolvedVersion != null) {
+            String trimmedVer = resolvedVersion.trim();
+            ticket.setResolvedVersion(trimmedVer.isBlank() ? null : trimmedVer);
+        }
         return TicketResponse.from(ticketRepository.save(ticket));
     }
 
@@ -179,6 +188,17 @@ public class TicketService {
             Long id,
             boolean highlighted,
             String highlightLabel,
+            String callerEmail,
+            boolean isAdmin) {
+        return updateHighlight(id, highlighted, highlightLabel, null, callerEmail, isAdmin);
+    }
+
+    @Transactional
+    public TicketResponse updateHighlight(
+            Long id,
+            boolean highlighted,
+            String highlightLabel,
+            String resolvedVersion,
             String callerEmail,
             boolean isAdmin) {
         if (!isAdmin) {
@@ -207,6 +227,11 @@ public class TicketService {
             ticket.setHighlightLabel(null);
             ticket.setHighlightedAt(null);
             ticket.setHighlightedBy(null);
+        }
+
+        if (resolvedVersion != null) {
+            String trimmedVer = resolvedVersion.trim();
+            ticket.setResolvedVersion(trimmedVer.isBlank() ? null : trimmedVer);
         }
 
         return TicketResponse.from(ticketRepository.save(ticket));

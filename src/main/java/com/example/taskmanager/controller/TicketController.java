@@ -28,8 +28,14 @@ public class TicketController {
             @Valid @RequestBody TicketRequest request,
             Authentication authentication) {
         String authenticatedEmail = authentication != null ? authentication.getName() : null;
-        String authenticatedName = (authentication != null && authentication.getDetails() instanceof String details)
-                ? details : null;
+        String authenticatedName = null;
+        if (authentication != null) {
+            if (authentication.getDetails() instanceof com.example.taskmanager.security.JwtUserDetails details) {
+                authenticatedName = details.name();
+            } else if (authentication.getDetails() instanceof String details) {
+                authenticatedName = details;
+            }
+        }
         return ticketService.createTicket(request, authenticatedEmail, authenticatedName);
     }
 
@@ -109,9 +115,10 @@ public class TicketController {
             @RequestBody Map<String, String> body,
             Authentication authentication) {
         String status = body.getOrDefault("status", "OPEN");
+        String resolvedVersion = body.containsKey("resolvedVersion") ? body.get("resolvedVersion") : null;
         String callerEmail = requireAuthenticatedEmail(authentication);
         boolean isAdmin = hasAdminRole(authentication);
-        return ticketService.updateStatus(id, status, callerEmail, isAdmin);
+        return ticketService.updateStatus(id, status, resolvedVersion, callerEmail, isAdmin);
     }
 
     @PatchMapping("/{id}/highlight")
@@ -125,9 +132,12 @@ public class TicketController {
                 ? b
                 : rawHighlighted != null && Boolean.parseBoolean(String.valueOf(rawHighlighted));
         String label = body.get("highlightLabel") != null ? String.valueOf(body.get("highlightLabel")) : "TOP_ISSUE";
+        String resolvedVersion = body.containsKey("resolvedVersion") && body.get("resolvedVersion") != null
+                ? String.valueOf(body.get("resolvedVersion"))
+                : null;
         String callerEmail = requireAuthenticatedEmail(authentication);
         boolean isAdmin = hasAdminRole(authentication);
-        return ticketService.updateHighlight(id, highlighted, label, callerEmail, isAdmin);
+        return ticketService.updateHighlight(id, highlighted, label, resolvedVersion, callerEmail, isAdmin);
     }
 
     private String requireAuthenticatedEmail(Authentication authentication) {

@@ -54,6 +54,9 @@ public class Ticket {
     @Column(name = "highlighted_by", length = 190)
     private String highlightedBy;
 
+    @Column(name = "resolved_version", length = 60)
+    private String resolvedVersion;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -103,6 +106,8 @@ public class Ticket {
     public void setHighlightedAt(Instant highlightedAt) { this.highlightedAt = highlightedAt; }
     public String getHighlightedBy() { return highlightedBy; }
     public void setHighlightedBy(String highlightedBy) { this.highlightedBy = highlightedBy; }
+    public String getResolvedVersion() { return resolvedVersion; }
+    public void setResolvedVersion(String resolvedVersion) { this.resolvedVersion = resolvedVersion; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

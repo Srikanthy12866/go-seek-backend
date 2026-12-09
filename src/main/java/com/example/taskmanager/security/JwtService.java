@@ -60,6 +60,10 @@ public class JwtService {
     }
 
     public String generateToken(String subject, String role, String name) {
+        return generateToken(subject, role, name, null, null);
+    }
+
+    public String generateToken(String subject, String role, String name, Long userId, Instant createdAt) {
         Instant now = Instant.now();
         Instant expiry = now.plusSeconds(expirationMinutes * 60);
         String normalizedRole = (role == null || role.isBlank()) ? "USER" : role.trim().toUpperCase();
@@ -73,6 +77,12 @@ public class JwtService {
                 .expiration(Date.from(expiry));
         if (name != null && !name.isBlank()) {
             builder.claim("name", name);
+        }
+        if (userId != null) {
+            builder.claim("userId", userId);
+        }
+        if (createdAt != null) {
+            builder.claim("createdAt", createdAt.toString());
         }
         return builder.signWith(key).compact();
     }
@@ -99,5 +109,32 @@ public class JwtService {
     public String extractName(Claims claims) {
         Object name = claims.get("name");
         return name != null && !name.toString().isBlank() ? name.toString().trim() : null;
+    }
+
+    public Long extractUserId(Claims claims) {
+        Object raw = claims.get("userId");
+        if (raw instanceof Number num) {
+            return num.longValue();
+        }
+        if (raw != null && !raw.toString().isBlank()) {
+            try {
+                return Long.parseLong(raw.toString().trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    public Instant extractCreatedAt(Claims claims) {
+        Object raw = claims.get("createdAt");
+        if (raw != null && !raw.toString().isBlank()) {
+            try {
+                return Instant.parse(raw.toString().trim());
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 }
