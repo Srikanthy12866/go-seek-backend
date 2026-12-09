@@ -14,17 +14,20 @@ public class KafkaEventPublisher {
 
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final String ticketCreatedTopic;
+    private final boolean kafkaEnabled;
 
     public KafkaEventPublisher(
             @Autowired(required = false) KafkaTemplate<String, Object> kafkaTemplate,
-            @Value("${app.kafka.topics.ticket-created:ticket-created-topic}") String ticketCreatedTopic) {
+            @Value("${app.kafka.topics.ticket-created:ticket-created-topic}") String ticketCreatedTopic,
+            @Value("${app.kafka.enabled:false}") boolean kafkaEnabled) {
         this.kafkaTemplate = kafkaTemplate;
         this.ticketCreatedTopic = ticketCreatedTopic;
+        this.kafkaEnabled = kafkaEnabled;
     }
 
     public void publishTicketCreated(TicketCreatedEvent event) {
-        if (kafkaTemplate == null) {
-            log.warn("KafkaTemplate not available. Event dispatch simulated for ticket: {}", event.ticketCode());
+        if (!kafkaEnabled || kafkaTemplate == null) {
+            log.debug("Kafka disabled or unavailable. Skipping ticket-created event for: {}", event.ticketCode());
             return;
         }
 

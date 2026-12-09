@@ -5,8 +5,10 @@ import com.example.taskmanager.dto.TicketResponse;
 import com.example.taskmanager.service.TicketService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -22,52 +24,96 @@ public class TicketController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public TicketResponse submitTicket(@Valid @RequestBody TicketRequest request) {
-        return ticketService.createTicket(request);
+    public TicketResponse submitTicket(
+            @Valid @RequestBody TicketRequest request,
+            Authentication authentication) {
+        String authenticatedEmail = authentication != null ? authentication.getName() : null;
+        String authenticatedName = (authentication != null && authentication.getDetails() instanceof String details)
+                ? details : null;
+        return ticketService.createTicket(request, authenticatedEmail, authenticatedName);
     }
 
+    /**
+     * Authenticated listing:
+     * - ADMIN receives all tickets across all users (with optional source/status/email filters).
+     * - USER receives only their own tickets.
+     */
     @GetMapping
     public List<TicketResponse> listTickets(
             @RequestParam(required = false) String source,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String email,
             Authentication authentication) {
-        String email = authentication != null ? authentication.getName() : null;
-        boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
-        return ticketService.getTicketsForUser(email, source, isAdmin);
+        String callerEmail = requireAuthenticatedEmail(authentication);
+        boolean isAdmin = hasAdminRole(authentication);
+        if (isAdmin) {
+            return ticketService.getAllTicketsForAdmin(source, status, email);
+        }
+        return ticketService.getOwnTickets(callerEmail, source, status);
     }
 
+    /**
+     * Strictly authenticated endpoint returning ONLY tickets raised by the currently signed-in user.
+     */
+    @GetMapping("/my")
+    public List<TicketResponse> getMyTickets(
+            @RequestParam(required = false) String source,
+            @RequestParam(required = false) String status,
+            Authentication authentication) {
+        String callerEmail = requireAuthenticatedEmail(authentication);
+        return ticketService.getOwnTickets(callerEmail, source, status);
+    }
+
+    /**
+     * Strictly ADMIN-only endpoint returning all tickets raised across all users & apps.
+     */
+    @GetMapping("/admin/all")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<TicketResponse> getAllTicketsAdmin(
+            @RequestParam(required = false) String source,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String email) {
+        return ticketService.getAllTicketsForAdmin(source, status, email);
+    }
+
+    /**
+     * Public single-ticket status tracker by reference code (sanitized, no raw PII/telemetry).
+     */
     @GetMapping("/track/{code}")
     public TicketResponse trackTicket(@PathVariable String code) {
         return ticketService.getByCodePublic(code);
-    }
-
-    @GetMapping("/my")
-    public List<TicketResponse> getMyTickets(@RequestParam(required = false) String email) {
-        if (email == null || email.isBlank()) {
-            return List.of();
-        }
-        return ticketService.getTicketsByEmailPublic(email);
     }
 
     @GetMapping("/{code}")
     public TicketResponse getTicket(
             @PathVariable String code,
             Authentication authentication) {
-        String email = authentication != null ? authentication.getName() : null;
-        boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
-        return ticketService.getByCode(code, email, isAdmin);
+        String callerEmail = requireAuthenticatedEmail(authentication);
+        boolean isAdmin = hasAdminRole(authentication);
+        return ticketService.getByCode(code, callerEmail, isAdmin);
     }
 
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasRole('ADMIN')")
     public TicketResponse updateStatus(
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
             Authentication authentication) {
         String status = body.getOrDefault("status", "OPEN");
-        String email = authentication != null ? authentication.getName() : null;
-        boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
-        return ticketService.updateStatus(id, status, email, isAdmin);
+        String callerEmail = requireAuthenticatedEmail(authentication);
+        boolean isAdmin = hasAdminRole(authentication);
+        return ticketService.updateStatus(id, status, callerEmail, isAdmin);
+    }
+
+    private String requireAuthenticatedEmail(Authentication authentication) {
+        if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return authentication.getName();
+    }
+
+    private boolean hasAdminRole(Authentication authentication) {
+        return authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
 }

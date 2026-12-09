@@ -30,12 +30,27 @@ public class TicketService {
 
     @Transactional
     public TicketResponse createTicket(TicketRequest request) {
+        return createTicket(request, null, null);
+    }
+
+    @Transactional
+    public TicketResponse createTicket(TicketRequest request, String authenticatedEmail, String authenticatedName) {
         Ticket ticket = new Ticket();
         ticket.setAppSource(request.appSource().trim());
         ticket.setTitle(request.title().trim());
         ticket.setDescription(request.description().trim());
-        ticket.setUserEmail(request.userEmail().trim().toLowerCase());
-        ticket.setUserName(request.userName() != null ? request.userName().trim() : "Anonymous");
+
+        // When authenticated, always bind ownership to the verified JWT email to prevent spoofing
+        String resolvedEmail = (authenticatedEmail != null && !authenticatedEmail.isBlank())
+                ? authenticatedEmail.trim().toLowerCase()
+                : request.userEmail().trim().toLowerCase();
+        ticket.setUserEmail(resolvedEmail);
+
+        String resolvedName = (request.userName() != null && !request.userName().isBlank())
+                ? request.userName().trim()
+                : (authenticatedName != null && !authenticatedName.isBlank() ? authenticatedName.trim() : "Anonymous");
+        ticket.setUserName(resolvedName);
+
         String rawPriority = request.priority();
         String priority = (rawPriority != null && List.of("LOW", "MEDIUM", "HIGH", "CRITICAL").contains(rawPriority.trim().toUpperCase()))
                 ? rawPriority.trim().toUpperCase() : "MEDIUM";
@@ -45,7 +60,7 @@ public class TicketService {
 
         Ticket saved = ticketRepository.save(ticket);
 
-        // 1. Emit Kafka event for asynchronous distributed processing
+        // 1. Emit Kafka event if enabled (non-blocking)
         try {
             kafkaEventPublisher.publishTicketCreated(new TicketCreatedEvent(
                     saved.getTicketCode(),
@@ -59,7 +74,7 @@ public class TicketService {
             // Non-blocking
         }
 
-        // 2. Dispatch email notification to configured recipient
+        // 2. Dispatch email notification asynchronously
         try {
             emailService.sendTicketNotification(saved);
         } catch (Exception e) {
@@ -70,31 +85,53 @@ public class TicketService {
     }
 
     @Transactional(readOnly = true)
-    public List<TicketResponse> getTicketsForUser(String userEmail, String source, boolean isAdmin) {
-        if (userEmail == null && !isAdmin) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required to view tickets");
+    public List<TicketResponse> getOwnTickets(String userEmail, String source, String status) {
+        if (userEmail == null || userEmail.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required to view your tickets");
         }
+        List<Ticket> list = ticketRepository.findByUserEmailOrderByCreatedAtDesc(userEmail.trim().toLowerCase());
+        return filterTickets(list, source, status, null).stream().map(TicketResponse::from).toList();
+    }
 
-        List<Ticket> list;
+    @Transactional(readOnly = true)
+    public List<TicketResponse> getAllTicketsForAdmin(String source, String status, String emailFilter) {
+        List<Ticket> list = (source != null && !source.isBlank())
+                ? ticketRepository.findByAppSourceOrderByCreatedAtDesc(source.trim())
+                : ticketRepository.findAllByOrderByCreatedAtDesc();
+        return filterTickets(list, source, status, emailFilter).stream().map(TicketResponse::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<TicketResponse> getTicketsForUser(String userEmail, String source, boolean isAdmin) {
         if (isAdmin) {
-            if (source != null && !source.isBlank()) {
-                list = ticketRepository.findByAppSourceOrderByCreatedAtDesc(source.trim());
-            } else {
-                list = ticketRepository.findAllByOrderByCreatedAtDesc();
-            }
-        } else {
-            // Tenant isolation: Users can only see tickets associated with their authenticated email
-            list = ticketRepository.findByUserEmailOrderByCreatedAtDesc(userEmail.toLowerCase());
-            if (source != null && !source.isBlank()) {
-                list = list.stream().filter(t -> source.equalsIgnoreCase(t.getAppSource())).toList();
-            }
+            return getAllTicketsForAdmin(source, null, null);
         }
-        return list.stream().map(TicketResponse::from).toList();
+        return getOwnTickets(userEmail, source, null);
+    }
+
+    private List<Ticket> filterTickets(List<Ticket> list, String source, String status, String emailFilter) {
+        var stream = list.stream();
+        if (source != null && !source.isBlank()) {
+            String src = source.trim();
+            stream = stream.filter(t -> src.equalsIgnoreCase(t.getAppSource()));
+        }
+        if (status != null && !status.isBlank()) {
+            String st = status.trim();
+            stream = stream.filter(t -> st.equalsIgnoreCase(t.getStatus()));
+        }
+        if (emailFilter != null && !emailFilter.isBlank()) {
+            String query = emailFilter.trim().toLowerCase();
+            stream = stream.filter(t ->
+                    (t.getUserEmail() != null && t.getUserEmail().toLowerCase().contains(query))
+                    || (t.getTicketCode() != null && t.getTicketCode().toLowerCase().contains(query))
+                    || (t.getTitle() != null && t.getTitle().toLowerCase().contains(query)));
+        }
+        return stream.toList();
     }
 
     @Transactional(readOnly = true)
     public TicketResponse getByCode(String code, String callerEmail, boolean isAdmin) {
-        Ticket ticket = ticketRepository.findByTicketCode(code)
+        Ticket ticket = ticketRepository.findByTicketCode(code.trim())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found"));
 
         if (!isAdmin && (callerEmail == null || !callerEmail.equalsIgnoreCase(ticket.getUserEmail()))) {
@@ -108,24 +145,17 @@ public class TicketService {
     public TicketResponse getByCodePublic(String code) {
         Ticket ticket = ticketRepository.findByTicketCode(code.trim())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found with code: " + code));
-        return TicketResponse.from(ticket);
-    }
-
-    @Transactional(readOnly = true)
-    public List<TicketResponse> getTicketsByEmailPublic(String email) {
-        return ticketRepository.findByUserEmailOrderByCreatedAtDesc(email.trim().toLowerCase())
-                .stream().map(TicketResponse::from).toList();
+        return TicketResponse.publicView(ticket);
     }
 
     @Transactional
     public TicketResponse updateStatus(Long id, String status, String callerEmail, boolean isAdmin) {
+        if (!isAdmin) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Only administrators can update ticket status");
+        }
+
         Ticket ticket = ticketRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found"));
-
-        // Broken Object-Level Authorization (BOLA) Defense
-        if (!isAdmin && (callerEmail == null || !callerEmail.equalsIgnoreCase(ticket.getUserEmail()))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Unauthorized to update this ticket");
-        }
 
         String normalizedStatus = status != null ? status.trim().toUpperCase() : "OPEN";
         if (!List.of("OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED").contains(normalizedStatus)) {

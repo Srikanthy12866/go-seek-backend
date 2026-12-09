@@ -33,4 +33,33 @@ public record TicketResponse(
                 t.getUpdatedAt()
         );
     }
+
+    /**
+     * Redacted view for unauthenticated public ticket code tracking:
+     * masks reporter email and omits raw hardware diagnostics.
+     */
+    public static TicketResponse publicView(Ticket t) {
+        return new TicketResponse(
+                t.getId(),
+                t.getTicketCode(),
+                t.getAppSource(),
+                t.getTitle(),
+                t.getDescription(),
+                t.getUserName(),
+                maskEmail(t.getUserEmail()),
+                t.getPriority(),
+                t.getStatus(),
+                null,
+                t.getCreatedAt(),
+                t.getUpdatedAt()
+        );
+    }
+
+    private static String maskEmail(String email) {
+        if (email == null || !email.contains("@")) return "***";
+        String[] parts = email.split("@", 2);
+        String local = parts[0];
+        String visible = local.length() <= 2 ? local.substring(0, 1) : local.substring(0, 2);
+        return visible + "***@" + parts[1];
+    }
 }

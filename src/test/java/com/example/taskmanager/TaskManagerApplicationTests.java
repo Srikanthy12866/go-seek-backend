@@ -1,10 +1,28 @@
 package com.example.taskmanager;
 
+import com.example.taskmanager.security.JwtService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;MODE=MySQL",
         "spring.datasource.driver-class-name=org.h2.Driver",
@@ -17,7 +35,102 @@ import org.springframework.test.context.TestPropertySource;
         "app.health-check.enabled=false"
 })
 class TaskManagerApplicationTests {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JwtService jwtService;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @Test
     void contextLoads() {
+    }
+
+    @Test
+    void rbacAndTicketIsolationBetweenUsersAndAdmin() throws Exception {
+        String aliceToken = jwtService.generateToken("alice@example.com", "USER", "Alice");
+        String bobToken = jwtService.generateToken("bob@example.com", "USER", "Bob");
+        String adminToken = jwtService.generateToken("srikanthy12866@gmail.com", "ADMIN", "Srikanth Admin");
+
+        // 1. Unauthenticated requests to /my and /admin/all must be rejected with 401 JSON
+        mockMvc.perform(get("/api/tickets/my"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+        mockMvc.perform(get("/api/tickets/admin/all"))
+                .andExpect(status().isUnauthorized());
+
+        // 2. Internal service key must NOT be accepted as a Bearer token
+        mockMvc.perform(get("/api/tickets/admin/all")
+                        .header("Authorization", "Bearer gs-internal-secret-token-987654321"))
+                .andExpect(status().isUnauthorized());
+
+        // 3. Alice submits a ticket (even if payload tries another email, authenticated email binds it!)
+        MvcResult aliceRes = mockMvc.perform(post("/api/tickets")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"appSource":"Go-Seek","title":"Alice CPU Bug","description":"Clock frozen","userEmail":"spoof@example.com","userName":"Alice","priority":"HIGH","systemInfo":"secret-hw-dump"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userEmail").value("alice@example.com"))
+                .andReturn();
+        JsonNode aliceTicket = objectMapper.readTree(aliceRes.getResponse().getContentAsString());
+        Long aliceTicketId = aliceTicket.get("id").asLong();
+        String aliceCode = aliceTicket.get("ticketCode").asText();
+
+        // 4. Bob submits a ticket
+        mockMvc.perform(post("/api/tickets")
+                        .header("Authorization", "Bearer " + bobToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"appSource":"Portfolio","title":"Bob UI Issue","description":"Button misaligned","userEmail":"bob@example.com","userName":"Bob","priority":"LOW"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userEmail").value("bob@example.com"));
+
+        // 5. Alice sees ONLY her own tickets via /api/tickets/my and /api/tickets
+        mockMvc.perform(get("/api/tickets/my").header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].title").value("Alice CPU Bug"));
+
+        mockMvc.perform(get("/api/tickets").header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)));
+
+        // 6. Regular user Alice is forbidden from /admin/all and status updates
+        mockMvc.perform(get("/api/tickets/admin/all").header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/tickets/" + aliceTicketId + "/status")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"RESOLVED\"}"))
+                .andExpect(status().isForbidden());
+
+        // 7. Admin sees ALL users' tickets via /admin/all and /api/tickets, and can update status
+        mockMvc.perform(get("/api/tickets/admin/all").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)));
+
+        mockMvc.perform(get("/api/tickets").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)));
+
+        mockMvc.perform(patch("/api/tickets/" + aliceTicketId + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"IN_PROGRESS\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+
+        // 8. Public tracker masks reporter email and hides systemInfo
+        mockMvc.perform(get("/api/tickets/track/" + aliceCode))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userEmail", containsString("***@example.com")))
+                .andExpect(jsonPath("$.systemInfo", nullValue()));
     }
 }

@@ -34,6 +34,11 @@ public class RateLimitingFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
 
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
         String path = request.getRequestURI();
         String method = request.getMethod();
         String clientIp = getClientIp(request);
@@ -44,6 +49,10 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 
         String bucketKey = clientIp + ":" + (isSensitive ? "sensitive" : "general");
         long now = System.currentTimeMillis();
+
+        if (requestBuckets.size() > 2000) {
+            requestBuckets.entrySet().removeIf(e -> (now - e.getValue().windowStartTimeMs) > WINDOW_DURATION_MS);
+        }
 
         WindowBucket bucket = requestBuckets.compute(bucketKey, (key, existing) -> {
             if (existing == null || (now - existing.windowStartTimeMs) > WINDOW_DURATION_MS) {

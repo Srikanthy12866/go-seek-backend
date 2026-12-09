@@ -1,5 +1,6 @@
 package com.example.taskmanager.security;
 
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -13,21 +14,26 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
-    private final String internalKey;
+    private final Set<String> adminEmails;
 
     public JwtAuthenticationFilter(
             JwtService jwtService,
-            @Value("${app.services.internal-key:gs-internal-secret-token-987654321}") String internalKey) {
+            @Value("${app.security.admin-emails:srikanthy12866@gmail.com,sonicc12866@gmail.com}") String adminEmailsCsv) {
         this.jwtService = jwtService;
-        this.internalKey = internalKey;
+        this.adminEmails = Arrays.stream(adminEmailsCsv.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .map(String::toLowerCase)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     @Override
@@ -39,30 +45,28 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ")) {
             String token = header.substring(7).trim();
-            try {
-                // If token matches internal service key, authenticate immediately as administrator
-                if (internalKey != null && !internalKey.isBlank() && MessageDigest.isEqual(
-                        internalKey.getBytes(StandardCharsets.UTF_8),
-                        token.getBytes(StandardCharsets.UTF_8))) {
-                    var authentication = new UsernamePasswordAuthenticationToken(
-                            "srikanthy12866@gmail.com", null, List.of(new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("ROLE_ADMIN")));
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
-                } else {
-                    String email = jwtService.extractSubject(token);
-                    if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+            if (!token.isBlank()) {
+                try {
+                    Claims claims = jwtService.validateAndExtractClaims(token);
+                    String email = claims.getSubject();
+                    String role = jwtService.extractRole(claims);
+                    String name = jwtService.extractName(claims);
+
+                    if (email != null && !email.isBlank() && SecurityContextHolder.getContext().getAuthentication() == null) {
+                        String normalizedEmail = email.trim().toLowerCase();
                         List<SimpleGrantedAuthority> authorities = new ArrayList<>();
                         authorities.add(new SimpleGrantedAuthority("ROLE_USER"));
-                        if ("srikanthy12866@gmail.com".equalsIgnoreCase(email)) {
+                        if ("ADMIN".equalsIgnoreCase(role) || adminEmails.contains(normalizedEmail)) {
                             authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
                         }
 
-                        var authentication = new UsernamePasswordAuthenticationToken(
-                                email, null, authorities);
+                        var authentication = new UsernamePasswordAuthenticationToken(normalizedEmail, null, authorities);
+                        authentication.setDetails(name);
                         SecurityContextHolder.getContext().setAuthentication(authentication);
                     }
+                } catch (JwtException | IllegalArgumentException ex) {
+                    SecurityContextHolder.clearContext();
                 }
-            } catch (JwtException | IllegalArgumentException ex) {
-                SecurityContextHolder.clearContext();
             }
         }
         filterChain.doFilter(request, response);
