@@ -112,8 +112,10 @@ public class TicketService {
     private List<Ticket> filterTickets(List<Ticket> list, String source, String status, String emailFilter) {
         var stream = list.stream();
         if (source != null && !source.isBlank()) {
-            String src = source.trim();
-            stream = stream.filter(t -> src.equalsIgnoreCase(t.getAppSource()));
+            String src = source.trim().toLowerCase();
+            stream = stream.filter(t -> t.getAppSource() != null
+                    && (t.getAppSource().equalsIgnoreCase(src)
+                    || t.getAppSource().toLowerCase().contains(src)));
         }
         if (status != null && !status.isBlank()) {
             String st = status.trim();
