@@ -28,20 +28,22 @@ public class HealthController {
 
     @GetMapping("/health")
     public Map<String, Object> health() {
-        return Map.of(
-                "status", "UP",
-                "service", "go-seek-backend",
-                "port", 8082,
-                "database", "app_db",
-                "notificationTarget", notifyEmail,
-                "smtpConfigured", emailService.isSmtpConfigured(),
-                "smtpSender", emailService.getFromEmail(),
-                "peerHealth", Map.of(
+        return Map.ofEntries(
+                Map.entry("status", "UP"),
+                Map.entry("service", "go-seek-backend"),
+                Map.entry("port", 8082),
+                Map.entry("database", "app_db"),
+                Map.entry("notificationTarget", notifyEmail),
+                Map.entry("emailConfigured", emailService.isEmailConfigured()),
+                Map.entry("emailProvider", emailService.getProvider()),
+                Map.entry("smtpConfigured", emailService.isSmtpConfigured()),
+                Map.entry("smtpSender", emailService.getFromEmail()),
+                Map.entry("peerHealth", Map.of(
                         "target", "auth-service",
                         "status", healthCheckService.getPeerStatus(),
                         "lastChecked", healthCheckService.getLastCheckedTime()
-                ),
-                "timestamp", System.currentTimeMillis()
+                )),
+                Map.entry("timestamp", System.currentTimeMillis())
         );
     }
 }

@@ -74,6 +74,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/tickets/track/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/tickets/my").authenticated()
                         .requestMatchers("/api/tickets/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/tickets/*/status").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/contact").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/resume/upload").hasRole("ADMIN")

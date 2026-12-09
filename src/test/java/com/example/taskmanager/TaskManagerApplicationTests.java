@@ -132,5 +132,25 @@ class TaskManagerApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.userEmail", containsString("***@example.com")))
                 .andExpect(jsonPath("$.systemInfo", nullValue()));
+
+        // 9. Health endpoint reports email configuration state
+        mockMvc.perform(get("/api/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.emailConfigured").value(false))
+                .andExpect(jsonPath("$.emailProvider").value("none"));
+
+        // 10. Admin notification test endpoint enforces RBAC and returns 502 when unconfigured
+        mockMvc.perform(post("/api/admin/notifications/test"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/admin/notifications/test")
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/admin/notifications/test")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.provider").value("none"))
+                .andExpect(jsonPath("$.delivered").value(false));
     }
 }
