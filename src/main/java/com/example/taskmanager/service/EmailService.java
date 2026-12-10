@@ -1,5 +1,6 @@
 package com.example.taskmanager.service;
 
+import com.example.taskmanager.client.EmailServiceClient;
 import com.example.taskmanager.entity.ContactMessage;
 import com.example.taskmanager.entity.Ticket;
 import org.slf4j.Logger;
@@ -41,6 +42,12 @@ public class EmailService {
     private final String brevoApiKey;
     private final String resolvedProvider;
     private final RestClient restClient;
+
+    @Autowired(required = false)
+    private EmailServiceClient emailServiceClient;
+
+    @Value("${app.services.email-url:}")
+    private String emailServiceUrl = "";
 
     @Autowired
     public EmailService(
@@ -444,12 +451,36 @@ public class EmailService {
     }
 
     private DeliveryResult deliverEmail(List<String> targetRecipients, String subject, String content, String replyTo) {
-        log.info("Preparing to send email via {} to {}: {}", resolvedProvider, targetRecipients, subject);
-
         if (targetRecipients == null || targetRecipients.isEmpty()) {
             log.warn("No notification recipient emails configured.");
             return new DeliveryResult(false, resolvedProvider, "no recipients");
         }
+
+        // Delegate to standalone email-service microservice when EMAIL_SERVICE_URL is configured
+        if (emailServiceClient != null && emailServiceUrl != null && !emailServiceUrl.isBlank()) {
+            try {
+                EmailServiceClient.RemoteSendEmailResponse remote = emailServiceClient.sendEmail(
+                        new EmailServiceClient.RemoteSendEmailRequest(
+                                targetRecipients, null, null, subject, content, false, "BACKEND", null));
+                if (remote != null && remote.delivered()) {
+                    log.info("Email dispatched via email-service ({}) to {}", remote.provider(), targetRecipients);
+                    return new DeliveryResult(true, "email-service:" + remote.provider(),
+                            remote.detail() != null ? remote.detail() : "sent");
+                }
+                String remoteErr = remote != null && remote.detail() != null ? remote.detail() : "email-service did not deliver";
+                log.warn("email-service did not deliver ({}), falling back to local provider '{}'", remoteErr, resolvedProvider);
+                if ("none".equals(resolvedProvider)) {
+                    return new DeliveryResult(false, "email-service:" + (remote != null ? remote.provider() : "none"), remoteErr);
+                }
+            } catch (Exception ex) {
+                log.warn("email-service call failed ({}), falling back to local provider '{}'", ex.getMessage(), resolvedProvider);
+                if ("none".equals(resolvedProvider)) {
+                    return new DeliveryResult(false, "email-service", "email-service unreachable: " + ex.getMessage());
+                }
+            }
+        }
+
+        log.info("Preparing to send email via {} to {}: {}", resolvedProvider, targetRecipients, subject);
 
         if ("none".equals(resolvedProvider)) {
             log.warn("Email notifications are not configured. Set RESEND_API_KEY or BREVO_API_KEY (Render free tier blocks SMTP). Logging notification payload locally instead:");
