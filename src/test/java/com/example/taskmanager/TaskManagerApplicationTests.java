@@ -45,7 +45,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "app.kafka.enabled=false",
         "spring.kafka.listener.auto-startup=false",
-        "app.health-check.enabled=false"
+        "app.health-check.enabled=false",
+        "app.services.email-url="
 })
 class TaskManagerApplicationTests {
 

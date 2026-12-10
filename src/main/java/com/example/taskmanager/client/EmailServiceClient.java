@@ -16,7 +16,7 @@ import java.util.Map;
  */
 @FeignClient(
         name = "email-service",
-        url = "${app.services.email-url:http://localhost:8083}",
+        url = "${app.services.email-url:https://email-service-9yg3.onrender.com}",
         configuration = FeignClientConfig.class
 )
 public interface EmailServiceClient {
