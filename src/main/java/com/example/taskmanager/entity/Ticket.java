@@ -57,6 +57,9 @@ public class Ticket {
     @Column(name = "resolved_version", length = 60)
     private String resolvedVersion;
 
+    @Column(name = "overdue_notified_at")
+    private Instant overdueNotifiedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -108,6 +111,8 @@ public class Ticket {
     public void setHighlightedBy(String highlightedBy) { this.highlightedBy = highlightedBy; }
     public String getResolvedVersion() { return resolvedVersion; }
     public void setResolvedVersion(String resolvedVersion) { this.resolvedVersion = resolvedVersion; }
+    public Instant getOverdueNotifiedAt() { return overdueNotifiedAt; }
+    public void setOverdueNotifiedAt(Instant overdueNotifiedAt) { this.overdueNotifiedAt = overdueNotifiedAt; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

@@ -46,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.kafka.enabled=false",
         "spring.kafka.listener.auto-startup=false",
         "app.health-check.enabled=false",
-        "app.services.email-url="
+        "app.services.email-enabled=false"
 })
 class TaskManagerApplicationTests {
 

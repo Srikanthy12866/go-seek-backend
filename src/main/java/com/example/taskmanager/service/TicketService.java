@@ -6,10 +6,12 @@ import com.example.taskmanager.dto.TicketResponse;
 import com.example.taskmanager.entity.Ticket;
 import com.example.taskmanager.repository.TicketRepository;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
@@ -40,7 +42,8 @@ public class TicketService {
         ticket.setTitle(request.title().trim());
         ticket.setDescription(request.description().trim());
 
-        // When authenticated, always bind ownership to the verified JWT email to prevent spoofing
+        // When authenticated, always bind ownership to the verified JWT email to
+        // prevent spoofing
         String resolvedEmail = (authenticatedEmail != null && !authenticatedEmail.isBlank())
                 ? authenticatedEmail.trim().toLowerCase()
                 : request.userEmail().trim().toLowerCase();
@@ -52,8 +55,10 @@ public class TicketService {
         ticket.setUserName(resolvedName);
 
         String rawPriority = request.priority();
-        String priority = (rawPriority != null && List.of("LOW", "MEDIUM", "HIGH", "CRITICAL").contains(rawPriority.trim().toUpperCase()))
-                ? rawPriority.trim().toUpperCase() : "MEDIUM";
+        String priority = (rawPriority != null
+                && List.of("LOW", "MEDIUM", "HIGH", "CRITICAL").contains(rawPriority.trim().toUpperCase()))
+                        ? rawPriority.trim().toUpperCase()
+                        : "MEDIUM";
         ticket.setPriority(priority);
         ticket.setStatus("OPEN");
         ticket.setSystemInfo(request.systemInfo());
@@ -68,18 +73,17 @@ public class TicketService {
                     saved.getTitle(),
                     saved.getUserEmail(),
                     saved.getPriority(),
-                    Instant.now()
-            ));
+                    Instant.now()));
         } catch (Exception ex) {
             // Non-blocking
         }
 
-        // 2. Dispatch email notification asynchronously
-        try {
-            emailService.sendTicketNotification(saved);
-        } catch (Exception e) {
-            // Non-blocking
-        }
+        // Note: Per notification policy, raising an issue does NOT create user
+        // credentials
+        // and does NOT send an immediate email. Admin is emailed only if the ticket
+        // stays
+        // unresolved past 2 days, and the user is emailed when it is RESOLVED or
+        // CLOSED.
 
         return TicketResponse.from(saved);
     }
@@ -115,7 +119,7 @@ public class TicketService {
             String src = source.trim().toLowerCase();
             stream = stream.filter(t -> t.getAppSource() != null
                     && (t.getAppSource().equalsIgnoreCase(src)
-                    || t.getAppSource().toLowerCase().contains(src)));
+                            || t.getAppSource().toLowerCase().contains(src)));
         }
         if (status != null && !status.isBlank()) {
             String st = status.trim();
@@ -123,8 +127,7 @@ public class TicketService {
         }
         if (emailFilter != null && !emailFilter.isBlank()) {
             String query = emailFilter.trim().toLowerCase();
-            stream = stream.filter(t ->
-                    (t.getUserEmail() != null && t.getUserEmail().toLowerCase().contains(query))
+            stream = stream.filter(t -> (t.getUserEmail() != null && t.getUserEmail().toLowerCase().contains(query))
                     || (t.getTicketCode() != null && t.getTicketCode().toLowerCase().contains(query))
                     || (t.getTitle() != null && t.getTitle().toLowerCase().contains(query)));
         }
@@ -146,7 +149,8 @@ public class TicketService {
     @Transactional(readOnly = true)
     public TicketResponse getByCodePublic(String code) {
         Ticket ticket = ticketRepository.findByTicketCode(code.trim())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found with code: " + code));
+                .orElseThrow(
+                        () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ticket not found with code: " + code));
         return TicketResponse.publicView(ticket);
     }
 
@@ -156,9 +160,11 @@ public class TicketService {
     }
 
     @Transactional
-    public TicketResponse updateStatus(Long id, String status, String resolvedVersion, String callerEmail, boolean isAdmin) {
+    public TicketResponse updateStatus(Long id, String status, String resolvedVersion, String callerEmail,
+            boolean isAdmin) {
         if (!isAdmin) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Only administrators can update ticket status");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Access denied: Only administrators can update ticket status");
         }
 
         Ticket ticket = ticketRepository.findById(id)
@@ -166,15 +172,52 @@ public class TicketService {
 
         String normalizedStatus = status != null ? status.trim().toUpperCase() : "OPEN";
         if (!List.of("OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED").contains(normalizedStatus)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid status. Allowed values: OPEN, IN_PROGRESS, RESOLVED, CLOSED");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Invalid status. Allowed values: OPEN, IN_PROGRESS, RESOLVED, CLOSED");
         }
 
+        String previousStatus = ticket.getStatus();
         ticket.setStatus(normalizedStatus);
         if (resolvedVersion != null) {
             String trimmedVer = resolvedVersion.trim();
             ticket.setResolvedVersion(trimmedVer.isBlank() ? null : trimmedVer);
         }
-        return TicketResponse.from(ticketRepository.save(ticket));
+        Ticket saved = ticketRepository.save(ticket);
+
+        // Rule: Notify ticket reporter when ticket transitions to RESOLVED or CLOSED
+        if ((normalizedStatus.equals("RESOLVED") || normalizedStatus.equals("CLOSED"))
+                && !normalizedStatus.equalsIgnoreCase(previousStatus)) {
+            try {
+                emailService.sendTicketResolvedOrClosedNotification(saved);
+            } catch (Exception ex) {
+                // Non-blocking
+            }
+        }
+
+        return TicketResponse.from(saved);
+    }
+
+    /**
+     * Scheduled check (every hour): notify Admin when any OPEN or IN_PROGRESS
+     * ticket
+     * has crossed 2 days (48 hours) without being resolved or closed.
+     */
+    @Scheduled(fixedDelayString = "${app.tickets.overdue-check-ms:3600000}", initialDelay = 60000)
+    @Transactional
+    public void notifyOverdueTickets() {
+        Instant cutoff = Instant.now().minus(Duration.ofHours(48));
+        List<Ticket> overdue = ticketRepository.findByStatusInAndOverdueNotifiedAtIsNullAndCreatedAtBefore(
+                List.of("OPEN", "IN_PROGRESS"),
+                cutoff);
+        for (Ticket ticket : overdue) {
+            ticket.setOverdueNotifiedAt(Instant.now());
+            ticketRepository.save(ticket);
+            try {
+                emailService.sendTicketOverdueAdminNotification(ticket);
+            } catch (Exception ex) {
+                // Non-blocking
+            }
+        }
     }
 
     @Transactional(readOnly = true)
@@ -204,7 +247,8 @@ public class TicketService {
             String callerEmail,
             boolean isAdmin) {
         if (!isAdmin) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Only administrators can highlight tickets");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Access denied: Only administrators can highlight tickets");
         }
 
         Ticket ticket = ticketRepository.findById(id)
@@ -217,8 +261,7 @@ public class TicketService {
             if (!List.of("TOP_ISSUE", "TOP_NOTED").contains(normalizedLabel)) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Invalid highlightLabel. Allowed values: TOP_ISSUE, TOP_NOTED"
-                );
+                        "Invalid highlightLabel. Allowed values: TOP_ISSUE, TOP_NOTED");
             }
             ticket.setHighlighted(true);
             ticket.setHighlightLabel(normalizedLabel);

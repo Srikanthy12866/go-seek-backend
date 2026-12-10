@@ -134,16 +134,7 @@ public class ChatService {
         thread.setUnreadByAdmin(thread.getUnreadByAdmin() + 1);
         threadRepository.save(thread);
 
-        emailService.sendChatNotificationToBothParties(
-                thread.getParticipantName(),
-                thread.getParticipantEmail(),
-                "USER",
-                thread.getParticipantName(),
-                thread.getParticipantEmail(),
-                content,
-                portalUrl
-        );
-
+        // Per notification policy, chat uses in-app unread notifications only (no per-message email).
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("message", toMessageDto(saved, content));
         result.put("thread", toThreadSummary(thread));
@@ -204,16 +195,7 @@ public class ChatService {
         thread.setUnreadByAdmin(0);
         threadRepository.save(thread);
 
-        emailService.sendChatNotificationToBothParties(
-                resolvedAdminName,
-                adminEmail.trim().toLowerCase(),
-                "ADMIN",
-                thread.getParticipantName(),
-                thread.getParticipantEmail(),
-                content,
-                portalUrl
-        );
-
+        // Per notification policy, chat uses in-app unread notifications only (no per-message email).
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("message", toMessageDto(saved, content));
         result.put("thread", toThreadSummary(thread));

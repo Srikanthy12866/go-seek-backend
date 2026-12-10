@@ -29,7 +29,8 @@ public class EmailService {
     private static final String RESEND_EMAILS_URL = "https://api.resend.com/emails";
     private static final String BREVO_EMAILS_URL = "https://api.brevo.com/v3/smtp/email";
 
-    public record DeliveryResult(boolean delivered, String provider, String detail) {}
+    public record DeliveryResult(boolean delivered, String provider, String detail) {
+    }
 
     private final JavaMailSender mailSender;
     private final String rawRecipientEmails;
@@ -48,6 +49,9 @@ public class EmailService {
 
     @Value("${app.services.email-url:}")
     private String emailServiceUrl = "";
+
+    @Value("${app.services.email-enabled:true}")
+    private boolean emailServiceEnabled = true;
 
     @Autowired
     public EmailService(
@@ -72,8 +76,7 @@ public class EmailService {
                 resendApiKey,
                 resendFrom,
                 brevoApiKey,
-                createDefaultRestClient()
-        );
+                createDefaultRestClient());
     }
 
     EmailService(
@@ -167,12 +170,17 @@ public class EmailService {
         return mailSender != null && !mailPassword.isBlank();
     }
 
+    public boolean isRemoteEmailServiceConfigured() {
+        return emailServiceEnabled && emailServiceClient != null && emailServiceUrl != null
+                && !emailServiceUrl.isBlank();
+    }
+
     public boolean isEmailConfigured() {
-        return !"none".equals(resolvedProvider);
+        return isRemoteEmailServiceConfigured() || !"none".equals(resolvedProvider);
     }
 
     public String getProvider() {
-        return resolvedProvider;
+        return isRemoteEmailServiceConfigured() ? "email-service" : resolvedProvider;
     }
 
     public String getRecipientEmail() {
@@ -188,26 +196,101 @@ public class EmailService {
         String subject = "[Portfolio Contact] New message from " + msg.getName();
         String body = String.format(
                 """
-                You have received a new contact inquiry from your portfolio!
+                        You have received a new contact inquiry from your portfolio!
 
-                From: %s
-                Email: %s
-                Subject: %s
-                Received At: %s
+                        From: %s
+                        Email: %s
+                        Subject: %s
+                        Received At: %s
 
-                Message:
-                --------------------------------------------------
-                %s
-                --------------------------------------------------
-                """,
+                        Message:
+                        --------------------------------------------------
+                        %s
+                        --------------------------------------------------
+                        """,
                 msg.getName(),
                 msg.getEmail(),
                 msg.getSubject() != null ? msg.getSubject() : "General Inquiry",
                 msg.getCreatedAt(),
-                msg.getMessage()
-        );
+                msg.getMessage());
 
         deliverEmail(subject, body, msg.getEmail());
+    }
+
+    /**
+     * Rule: Notify Admin when an OPEN / IN_PROGRESS ticket crosses 2 days (48h)
+     * without resolution.
+     */
+    @Async
+    public void sendTicketOverdueAdminNotification(Ticket ticket) {
+        String subject = String.format("[Overdue > 2 Days] %s Issue Ticket %s: %s",
+                ticket.getAppSource(), ticket.getTicketCode(), ticket.getTitle());
+        String content = String.format("""
+                An issue ticket has remained unresolved for more than 2 days!
+
+                Ticket Code: %s
+                App Source:  %s
+                Title:       %s
+                Status:      %s
+                Priority:    %s
+                Reported By: %s (%s)
+                Created At:  %s
+
+                Description:
+                --------------------------------------------------
+                %s
+                --------------------------------------------------
+                """,
+                ticket.getTicketCode(),
+                ticket.getAppSource(),
+                ticket.getTitle(),
+                ticket.getStatus(),
+                ticket.getPriority(),
+                ticket.getUserName(),
+                ticket.getUserEmail(),
+                ticket.getCreatedAt(),
+                ticket.getDescription());
+        deliverEmail(subject, content, ticket.getUserEmail());
+    }
+
+    /**
+     * Rule: Notify the ticket reporter when their ticket is marked RESOLVED or
+     * CLOSED.
+     */
+    @Async
+    public void sendTicketResolvedOrClosedNotification(Ticket ticket) {
+        if (ticket.getUserEmail() == null || !ticket.getUserEmail().contains("@")) {
+            return;
+        }
+        String statusLabel = ticket.getStatus();
+        String subject = String.format("[%s Ticket %s] Status Updated: %s",
+                ticket.getAppSource(), ticket.getTicketCode(), statusLabel);
+        String versionLine = (ticket.getResolvedVersion() != null && !ticket.getResolvedVersion().isBlank())
+                ? "\nResolved Version: " + ticket.getResolvedVersion()
+                : "";
+        String content = String.format("""
+                Hello %s,
+
+                Your issue ticket has been marked as %s.
+
+                Ticket Code: %s
+                App Source:  %s
+                Title:       %s
+                Status:      %s%s
+
+                Thank you for reporting this issue and helping improve the application.
+
+                Best regards,
+                Srikanth Yepalagunta
+                """,
+                ticket.getUserName() != null && !ticket.getUserName().isBlank() ? ticket.getUserName() : "there",
+                statusLabel,
+                ticket.getTicketCode(),
+                ticket.getAppSource(),
+                ticket.getTitle(),
+                statusLabel,
+                versionLine);
+        deliverEmail(List.of(ticket.getUserEmail().trim()), subject, content, fromEmail);
     }
 
     @Async
@@ -217,23 +300,23 @@ public class EmailService {
 
         String body = String.format(
                 """
-                A new issue ticket has been reported!
+                        A new issue ticket has been reported!
 
-                Ticket Code: %s
-                App Source:  %s
-                Title:       %s
-                Priority:    %s
-                Reported By: %s (%s)
-                Reported At: %s
+                        Ticket Code: %s
+                        App Source:  %s
+                        Title:       %s
+                        Priority:    %s
+                        Reported By: %s (%s)
+                        Reported At: %s
 
-                Description:
-                --------------------------------------------------
-                %s
-                --------------------------------------------------
+                        Description:
+                        --------------------------------------------------
+                        %s
+                        --------------------------------------------------
 
-                System / Diagnostics Context:
-                %s
-                """,
+                        System / Diagnostics Context:
+                        %s
+                        """,
                 ticket.getTicketCode(),
                 ticket.getAppSource(),
                 ticket.getTitle(),
@@ -243,8 +326,8 @@ public class EmailService {
                 ticket.getCreatedAt(),
                 ticket.getDescription(),
                 ticket.getSystemInfo() != null && !ticket.getSystemInfo().isBlank()
-                        ? ticket.getSystemInfo() : "None provided"
-        );
+                        ? ticket.getSystemInfo()
+                        : "None provided");
 
         deliverEmail(subject, body, ticket.getUserEmail());
     }
@@ -253,18 +336,17 @@ public class EmailService {
         String caller = (requestedBy != null && !requestedBy.isBlank()) ? requestedBy : "admin";
         String body = String.format(
                 """
-                This is a test notification from go-seek-backend.
+                        This is a test notification from go-seek-backend.
 
-                Requested By: %s
-                Provider:     %s
-                Recipients:   %s
-                Timestamp:    %s
-                """,
+                        Requested By: %s
+                        Provider:     %s
+                        Recipients:   %s
+                        Timestamp:    %s
+                        """,
                 caller,
                 resolvedProvider,
                 recipients,
-                Instant.now()
-        );
+                Instant.now());
         return deliverEmail("[Go-Seek] Test notification", body, caller);
     }
 
@@ -287,47 +369,44 @@ public class EmailService {
         if (userCreated && temporaryPassword != null && !temporaryPassword.isBlank()) {
             credentialsSection = String.format(
                     """
-                    A new account has been created for you so you can sign in and chat directly with me:
+                            A new account has been created for you so you can sign in and chat directly with me:
 
-                    Portal URL:         %s
-                    Login Email:        %s
-                    Temporary Password: %s
+                            Portal URL:         %s
+                            Login Email:        %s
+                            Temporary Password: %s
 
-                    Please sign in and keep your credentials secure. You can start an encrypted chat right away from the Chat page!
-                    """,
+                            Please sign in and keep your credentials secure. You can start an encrypted chat right away from the Chat page!
+                            """,
                     portalUrl,
                     msg.getEmail(),
-                    temporaryPassword
-            );
+                    temporaryPassword);
         } else {
             credentialsSection = String.format(
                     """
-                    Your account (%s) is already active in the application, so you can sign in with your existing credentials at:
-                    %s
+                            Your account (%s) is already active in the application, so you can sign in with your existing credentials at:
+                            %s
 
-                    Once signed in, open the Chat section to communicate directly with me in our encrypted chat room.
-                    """,
+                            Once signed in, open the Chat section to communicate directly with me in our encrypted chat room.
+                            """,
                     msg.getEmail(),
-                    portalUrl
-            );
+                    portalUrl);
         }
 
         String body = String.format(
                 """
-                Hello %s,
+                        Hello %s,
 
-                Great news! Your inquiry / proposal ("%s") has been accepted.
+                        Great news! Your inquiry / proposal ("%s") has been accepted.
 
-                %s
-                Looking forward to collaborating with you!
+                        %s
+                        Looking forward to collaborating with you!
 
-                Best regards,
-                Srikanth Yepalagunta
-                """,
+                        Best regards,
+                        Srikanth Yepalagunta
+                        """,
                 msg.getName(),
                 msg.getSubject() != null ? msg.getSubject() : "General Inquiry",
-                credentialsSection
-        );
+                credentialsSection);
 
         DeliveryResult userResult = sendDirectEmail(msg.getEmail(), subject, body, fromEmail);
 
@@ -335,8 +414,7 @@ public class EmailService {
         String adminBody = String.format(
                 "You accepted inquiry #%d from %s (%s).\nAccount auto-created: %s\nUser email delivery: %s (%s)",
                 msg.getId(), msg.getName(), msg.getEmail(), userCreated ? "YES" : "NO (already existed)",
-                userResult.delivered() ? "DELIVERED" : "NOT DELIVERED", userResult.detail()
-        );
+                userResult.delivered() ? "DELIVERED" : "NOT DELIVERED", userResult.detail());
         deliverEmail(this.recipients, "[Admin Log] Proposal Accepted — " + msg.getName(), adminBody, msg.getEmail());
         return userResult;
     }
@@ -346,26 +424,24 @@ public class EmailService {
                 + (msg.getSubject() != null ? msg.getSubject() : "Collaboration Request");
         String body = String.format(
                 """
-                Hello %s,
+                        Hello %s,
 
-                Thank you very much for reaching out and sharing your proposal ("%s").
+                        Thank you very much for reaching out and sharing your proposal ("%s").
 
-                After careful consideration, I won't be able to move forward with this offer at the moment due to current priorities and availability. I truly appreciate your time and interest, and I wish you all the best with your project.
+                        After careful consideration, I won't be able to move forward with this offer at the moment due to current priorities and availability. I truly appreciate your time and interest, and I wish you all the best with your project.
 
-                Kind regards,
-                Srikanth Yepalagunta
-                """,
+                        Kind regards,
+                        Srikanth Yepalagunta
+                        """,
                 msg.getName(),
-                msg.getSubject() != null ? msg.getSubject() : "General Inquiry"
-        );
+                msg.getSubject() != null ? msg.getSubject() : "General Inquiry");
 
         DeliveryResult userResult = sendDirectEmail(msg.getEmail(), subject, body, fromEmail);
 
         String adminBody = String.format(
                 "You declined & removed inquiry #%d from %s (%s).\nPolite rejection email delivery: %s (%s)",
                 msg.getId(), msg.getName(), msg.getEmail(),
-                userResult.delivered() ? "DELIVERED" : "NOT DELIVERED", userResult.detail()
-        );
+                userResult.delivered() ? "DELIVERED" : "NOT DELIVERED", userResult.detail());
         deliverEmail(this.recipients, "[Admin Log] Inquiry Declined — " + msg.getName(), adminBody, msg.getEmail());
         return userResult;
     }
@@ -388,33 +464,31 @@ public class EmailService {
                 : "[Go-Seek Chat] Your encrypted message was delivered to Srikanth";
         String userBody = sentByAdmin
                 ? String.format(
-                """
-                Hello %s,
+                        """
+                                Hello %s,
 
-                You have received a new encrypted message from Srikanth (Admin):
+                                You have received a new encrypted message from Srikanth (Admin):
 
-                "%s"
+                                "%s"
 
-                Open the Chat section at %s to reply securely.
-                """,
-                participantName != null ? participantName : participantEmail,
-                snippet,
-                portalUrl
-        )
+                                Open the Chat section at %s to reply securely.
+                                """,
+                        participantName != null ? participantName : participantEmail,
+                        snippet,
+                        portalUrl)
                 : String.format(
-                """
-                Hello %s,
+                        """
+                                Hello %s,
 
-                Your encrypted message has been delivered to Srikanth (Admin):
+                                Your encrypted message has been delivered to Srikanth (Admin):
 
-                "%s"
+                                "%s"
 
-                You will receive a notification as soon as Admin replies. View your conversation at %s.
-                """,
-                participantName != null ? participantName : participantEmail,
-                snippet,
-                portalUrl
-        );
+                                You will receive a notification as soon as Admin replies. View your conversation at %s.
+                                """,
+                        participantName != null ? participantName : participantEmail,
+                        snippet,
+                        portalUrl);
         sendDirectEmail(participantEmail, userSubject, userBody, fromEmail);
 
         // 2. Notify the admin
@@ -423,26 +497,25 @@ public class EmailService {
                 : "[Go-Seek Chat] New encrypted message from " + (senderName != null ? senderName : senderEmail);
         String adminBody = String.format(
                 """
-                Encrypted Chat Activity Notification:
+                        Encrypted Chat Activity Notification:
 
-                From: %s (%s) [%s]
-                Thread Participant: %s (%s)
+                        From: %s (%s) [%s]
+                        Thread Participant: %s (%s)
 
-                Message:
-                --------------------------------------------------
-                %s
-                --------------------------------------------------
+                        Message:
+                        --------------------------------------------------
+                        %s
+                        --------------------------------------------------
 
-                Open Admin Console -> Encrypted Chat at %s/admin to respond.
-                """,
+                        Open Admin Console -> Encrypted Chat at %s/admin to respond.
+                        """,
                 senderName != null ? senderName : senderEmail,
                 senderEmail,
                 senderRole,
                 participantName != null ? participantName : participantEmail,
                 participantEmail,
                 snippet,
-                portalUrl.replaceAll("/+$", "")
-        );
+                portalUrl.replaceAll("/+$", ""));
         deliverEmail(this.recipients, adminSubject, adminBody, participantEmail);
     }
 
@@ -456,8 +529,8 @@ public class EmailService {
             return new DeliveryResult(false, resolvedProvider, "no recipients");
         }
 
-        // Delegate to standalone email-service microservice when EMAIL_SERVICE_URL is configured
-        if (emailServiceClient != null && emailServiceUrl != null && !emailServiceUrl.isBlank()) {
+        // Delegate to standalone email-service microservice when enabled and configured
+        if (isRemoteEmailServiceConfigured()) {
             try {
                 EmailServiceClient.RemoteSendEmailResponse remote = emailServiceClient.sendEmail(
                         new EmailServiceClient.RemoteSendEmailRequest(
@@ -467,13 +540,17 @@ public class EmailService {
                     return new DeliveryResult(true, "email-service:" + remote.provider(),
                             remote.detail() != null ? remote.detail() : "sent");
                 }
-                String remoteErr = remote != null && remote.detail() != null ? remote.detail() : "email-service did not deliver";
-                log.warn("email-service did not deliver ({}), falling back to local provider '{}'", remoteErr, resolvedProvider);
+                String remoteErr = remote != null && remote.detail() != null ? remote.detail()
+                        : "email-service did not deliver";
+                log.warn("email-service did not deliver ({}), falling back to local provider '{}'", remoteErr,
+                        resolvedProvider);
                 if ("none".equals(resolvedProvider)) {
-                    return new DeliveryResult(false, "email-service:" + (remote != null ? remote.provider() : "none"), remoteErr);
+                    return new DeliveryResult(false, "email-service:" + (remote != null ? remote.provider() : "none"),
+                            remoteErr);
                 }
             } catch (Exception ex) {
-                log.warn("email-service call failed ({}), falling back to local provider '{}'", ex.getMessage(), resolvedProvider);
+                log.warn("email-service call failed ({}), falling back to local provider '{}'", ex.getMessage(),
+                        resolvedProvider);
                 if ("none".equals(resolvedProvider)) {
                     return new DeliveryResult(false, "email-service", "email-service unreachable: " + ex.getMessage());
                 }
@@ -483,7 +560,8 @@ public class EmailService {
         log.info("Preparing to send email via {} to {}: {}", resolvedProvider, targetRecipients, subject);
 
         if ("none".equals(resolvedProvider)) {
-            log.warn("Email notifications are not configured. Set RESEND_API_KEY or BREVO_API_KEY (Render free tier blocks SMTP). Logging notification payload locally instead:");
+            log.warn(
+                    "Email notifications are not configured. Set RESEND_API_KEY or BREVO_API_KEY (Render free tier blocks SMTP). Logging notification payload locally instead:");
             log.info("Email Payload:\nSubject: {}\n{}", subject, content);
             return new DeliveryResult(false, "none", "not configured");
         }
@@ -499,13 +577,15 @@ public class EmailService {
             return new DeliveryResult(true, resolvedProvider, "sent");
         } catch (RestClientResponseException ex) {
             String responseBody = truncate(ex.getResponseBodyAsString(), 500);
-            log.error("Failed to send email via {} (HTTP {}): {}", resolvedProvider, ex.getStatusCode().value(), responseBody);
+            log.error("Failed to send email via {} (HTTP {}): {}", resolvedProvider, ex.getStatusCode().value(),
+                    responseBody);
             log.info("Email Payload:\nSubject: {}\n{}", subject, content);
             return new DeliveryResult(false, resolvedProvider, "HTTP " + ex.getStatusCode().value());
         } catch (Exception ex) {
             log.error("Failed to send email via {} ({}), logging content locally:", resolvedProvider, ex.getMessage());
             log.info("Email Payload:\nSubject: {}\n{}", subject, content);
-            return new DeliveryResult(false, resolvedProvider, ex.getMessage() != null ? ex.getMessage() : "delivery failed");
+            return new DeliveryResult(false, resolvedProvider,
+                    ex.getMessage() != null ? ex.getMessage() : "delivery failed");
         }
     }
 
@@ -561,7 +641,8 @@ public class EmailService {
     }
 
     private static boolean isValidReplyTo(String replyTo) {
-        if (replyTo == null) return false;
+        if (replyTo == null)
+            return false;
         String trimmed = replyTo.trim();
         return !trimmed.isBlank() && trimmed.contains("@") && !trimmed.chars().anyMatch(Character::isWhitespace);
     }
@@ -571,7 +652,8 @@ public class EmailService {
     }
 
     private static String truncate(String text, int maxLen) {
-        if (text == null || text.length() <= maxLen) return text == null ? "" : text;
+        if (text == null || text.length() <= maxLen)
+            return text == null ? "" : text;
         return text.substring(0, maxLen) + "...";
     }
 }
