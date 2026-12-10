@@ -41,6 +41,15 @@ public class ChatThread {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Column(name = "deleted_by_admin")
+    private Boolean deletedByAdmin = false;
+
+    @Column(name = "deleted_by_admin_at")
+    private Instant deletedByAdminAt;
+
+    @Column(name = "permanent_delete_at")
+    private Instant permanentDeleteAt;
+
     @PrePersist
     void onCreate() {
         Instant now = Instant.now();
@@ -48,6 +57,7 @@ public class ChatThread {
         if (lastMessageAt == null) lastMessageAt = now;
         if (unreadByAdmin == null) unreadByAdmin = 0;
         if (unreadByUser == null) unreadByUser = 0;
+        if (deletedByAdmin == null) deletedByAdmin = false;
     }
 
     public Long getId() { return id; }
@@ -70,4 +80,10 @@ public class ChatThread {
     public void setLastMessageAt(Instant lastMessageAt) { this.lastMessageAt = lastMessageAt; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+    public boolean isDeletedByAdmin() { return Boolean.TRUE.equals(deletedByAdmin); }
+    public void setDeletedByAdmin(Boolean deletedByAdmin) { this.deletedByAdmin = Boolean.TRUE.equals(deletedByAdmin); }
+    public Instant getDeletedByAdminAt() { return deletedByAdminAt; }
+    public void setDeletedByAdminAt(Instant deletedByAdminAt) { this.deletedByAdminAt = deletedByAdminAt; }
+    public Instant getPermanentDeleteAt() { return permanentDeleteAt; }
+    public void setPermanentDeleteAt(Instant permanentDeleteAt) { this.permanentDeleteAt = permanentDeleteAt; }
 }

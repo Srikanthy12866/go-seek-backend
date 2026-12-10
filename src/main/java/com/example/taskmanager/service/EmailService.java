@@ -2,6 +2,7 @@ package com.example.taskmanager.service;
 
 import com.example.taskmanager.client.EmailServiceClient;
 import com.example.taskmanager.entity.ContactMessage;
+import com.example.taskmanager.entity.Grievance;
 import com.example.taskmanager.entity.Ticket;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -444,6 +445,42 @@ public class EmailService {
                 userResult.delivered() ? "DELIVERED" : "NOT DELIVERED", userResult.detail());
         deliverEmail(this.recipients, "[Admin Log] Inquiry Declined — " + msg.getName(), adminBody, msg.getEmail());
         return userResult;
+    }
+
+    public DeliveryResult sendGrievanceReplyEmail(Grievance grievance) {
+        if (grievance == null || grievance.getUserEmail() == null || !grievance.getUserEmail().contains("@")) {
+            return new DeliveryResult(false, resolvedProvider, "no recipient");
+        }
+        String subject = String.format("[Grievance %s — CLOSED] Response to: %s",
+                grievance.getGrievanceCode(),
+                grievance.getSubject());
+        String body = String.format(
+                """
+                        Hello %s,
+
+                        An administrator has responded to your grievance (%s) regarding "%s" (%s).
+
+                        Administrator Response:
+                        --------------------------------------------------
+                        %s
+                        --------------------------------------------------
+
+                        Status: CLOSED
+                        Responded At: %s
+
+                        This grievance is now marked as closed. Thank you for bringing this to our attention.
+
+                        Best regards,
+                        Srikanth Yepalagunta
+                        """,
+                grievance.getUserName() != null && !grievance.getUserName().isBlank() ? grievance.getUserName() : "there",
+                grievance.getGrievanceCode(),
+                grievance.getSubject(),
+                grievance.getCategory(),
+                grievance.getAdminReply(),
+                grievance.getRepliedAt() != null ? grievance.getRepliedAt() : Instant.now());
+
+        return sendDirectEmail(grievance.getUserEmail(), subject, body, fromEmail);
     }
 
     @Async

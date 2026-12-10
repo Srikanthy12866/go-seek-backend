@@ -7,4 +7,6 @@ import java.util.List;
 
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
     List<ChatMessage> findByThreadIdOrderByCreatedAtAsc(Long threadId);
+    void deleteByThreadId(Long threadId);
+    void deleteBySenderEmailIgnoreCase(String senderEmail);
 }

@@ -13,4 +13,5 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
     List<Ticket> findByHighlightedTrueOrderByHighlightedAtDescCreatedAtDesc();
     List<Ticket> findByStatusInAndOverdueNotifiedAtIsNullAndCreatedAtBefore(List<String> statuses, Instant cutoff);
     Optional<Ticket> findByTicketCode(String ticketCode);
+    long deleteByUserEmailIgnoreCase(String userEmail);
 }

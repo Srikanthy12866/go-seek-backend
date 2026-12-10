@@ -8,4 +8,5 @@ import java.util.Optional;
 public interface TaskRepository extends JpaRepository<Task, Long> {
     List<Task> findAllByOwnerEmailOrderByCreatedAtDesc(String ownerEmail);
     Optional<Task> findByIdAndOwnerEmail(Long id, String ownerEmail);
+    long deleteByOwnerEmailIgnoreCase(String ownerEmail);
 }

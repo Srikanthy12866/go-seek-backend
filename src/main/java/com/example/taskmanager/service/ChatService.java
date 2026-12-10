@@ -10,11 +10,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +25,9 @@ import java.util.Map;
 @Service
 public class ChatService {
     private static final Logger log = LoggerFactory.getLogger(ChatService.class);
+    private static final long DEACTIVATED_RETENTION_DAYS = 7L;
+    private static final String DEACTIVATION_WARNING =
+            "This deactivated conversation will be disabled in a week and will be permanently removed.";
 
     private final ChatThreadRepository threadRepository;
     private final ChatMessageRepository messageRepository;
@@ -103,6 +109,28 @@ public class ChatService {
 
     @Transactional
     public Map<String, Object> getMyThreadAndMessages(String userEmail, String userName, Long userId, Instant createdAt) {
+        String normalizedEmail = userEmail.trim().toLowerCase();
+        var existingOpt = threadRepository.findByParticipantEmail(normalizedEmail);
+        if (existingOpt.isPresent()) {
+            ChatThread existing = existingOpt.get();
+            if (isExpiredDeactivated(existing)) {
+                permanentlyDeleteThread(existing);
+                Map<String, Object> removed = new LinkedHashMap<>();
+                removed.put("thread", null);
+                removed.put("messages", List.of());
+                removed.put("permanentlyRemoved", true);
+                return removed;
+            }
+            if (existing.isDeletedByAdmin()) {
+                if (existing.getUnreadByUser() > 0) {
+                    existing.setUnreadByUser(0);
+                    existing = threadRepository.save(existing);
+                }
+                List<Map<String, Object>> messages = loadDecryptedMessages(existing);
+                return buildThreadPayload(existing, messages);
+            }
+        }
+
         ChatThread thread = ensureThread(userEmail, userName, userId, createdAt);
         if (thread.getUnreadByUser() > 0) {
             thread.setUnreadByUser(0);
@@ -120,6 +148,18 @@ public class ChatService {
             Instant createdAt,
             String rawContent) {
         String content = validateContent(rawContent);
+        String normalizedEmail = userEmail.trim().toLowerCase();
+        var existingOpt = threadRepository.findByParticipantEmail(normalizedEmail);
+        if (existingOpt.isPresent() && existingOpt.get().isDeletedByAdmin()) {
+            if (isExpiredDeactivated(existingOpt.get())) {
+                permanentlyDeleteThread(existingOpt.get());
+            } else {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "This conversation has been deactivated by the administrator and will be permanently removed."
+                );
+            }
+        }
         ChatThread thread = ensureThread(userEmail, userName, userId, createdAt);
 
         ChatMessage saved = saveEncryptedMessage(
@@ -142,9 +182,10 @@ public class ChatService {
         return result;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<Map<String, Object>> listAllThreadsForAdmin() {
-        return threadRepository.findAllByOrderByLastMessageAtDesc().stream()
+        purgeExpiredDeactivatedThreads();
+        return threadRepository.findByDeletedByAdminFalseOrDeletedByAdminIsNullOrderByLastMessageAtDesc().stream()
                 .map(this::toThreadSummary)
                 .toList();
     }
@@ -153,6 +194,9 @@ public class ChatService {
     public Map<String, Object> getThreadMessagesForAdmin(Long threadId) {
         ChatThread thread = threadRepository.findById(threadId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Chat thread not found"));
+        if (thread.isDeletedByAdmin()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Chat thread not found");
+        }
         if (thread.getUnreadByAdmin() > 0) {
             thread.setUnreadByAdmin(0);
             thread = threadRepository.save(thread);
@@ -162,11 +206,56 @@ public class ChatService {
     }
 
     @Transactional
+    public Map<String, Object> deleteThreadAsAdmin(Long threadId) {
+        ChatThread thread = threadRepository.findById(threadId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Chat thread not found"));
+        if (thread.isDeletedByAdmin()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Chat thread already removed");
+        }
+        Instant now = Instant.now();
+        Instant permanentDeleteAt = now.plus(DEACTIVATED_RETENTION_DAYS, ChronoUnit.DAYS);
+        thread.setDeletedByAdmin(true);
+        thread.setDeletedByAdminAt(now);
+        thread.setPermanentDeleteAt(permanentDeleteAt);
+        thread.setUnreadByAdmin(0);
+        threadRepository.save(thread);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("deleted", true);
+        result.put("threadId", thread.getId());
+        result.put("participantEmail", thread.getParticipantEmail());
+        result.put("deletedByAdminAt", now);
+        result.put("permanentDeleteAt", permanentDeleteAt);
+        result.put("message", "Conversation hidden from admin view. It will remain visible to the user for 7 days before permanent removal.");
+        return result;
+    }
+
+    @Scheduled(fixedDelayString = "${app.chat.cleanup-interval-ms:3600000}")
+    @Transactional
+    public int purgeExpiredDeactivatedThreads() {
+        List<ChatThread> expired = threadRepository.findByDeletedByAdminTrueAndPermanentDeleteAtBefore(Instant.now());
+        if (expired.isEmpty()) {
+            return 0;
+        }
+        for (ChatThread thread : expired) {
+            permanentlyDeleteThread(thread);
+        }
+        log.info("Permanently purged {} expired deactivated chat conversation(s)", expired.size());
+        return expired.size();
+    }
+
+    @Transactional
     public Map<String, Object> startThreadAsAdmin(String participantEmail, String participantName) {
         if (participantEmail == null || participantEmail.isBlank() || !participantEmail.contains("@")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid participant email is required");
         }
-        ChatThread thread = ensureThread(participantEmail, participantName, null, null);
+        String normalizedEmail = participantEmail.trim().toLowerCase();
+        var existingOpt = threadRepository.findByParticipantEmail(normalizedEmail);
+        if (existingOpt.isPresent() && existingOpt.get().isDeletedByAdmin()) {
+            // Admin is initiating a brand-new conversation after deleting the previous one
+            permanentlyDeleteThread(existingOpt.get());
+        }
+        ChatThread thread = ensureThread(normalizedEmail, participantName, null, null);
         List<Map<String, Object>> messages = loadDecryptedMessages(thread);
         return buildThreadPayload(thread, messages);
     }
@@ -180,6 +269,9 @@ public class ChatService {
         String content = validateContent(rawContent);
         ChatThread thread = threadRepository.findById(threadId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Chat thread not found"));
+        if (thread.isDeletedByAdmin()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Chat thread not found");
+        }
 
         String resolvedAdminName = (adminName != null && !adminName.isBlank()) ? adminName.trim() : "Srikanth (Admin)";
         ChatMessage saved = saveEncryptedMessage(
@@ -206,7 +298,7 @@ public class ChatService {
     @Transactional(readOnly = true)
     public Map<String, Object> getUnreadSummary(String email, boolean isAdmin) {
         if (isAdmin) {
-            List<ChatThread> all = threadRepository.findAllByOrderByLastMessageAtDesc();
+            List<ChatThread> all = threadRepository.findByDeletedByAdminFalseOrDeletedByAdminIsNullOrderByLastMessageAtDesc();
             int totalUnread = all.stream().mapToInt(ChatThread::getUnreadByAdmin).sum();
             long threadsWithUnread = all.stream().filter(t -> t.getUnreadByAdmin() > 0).count();
             return Map.of(
@@ -216,6 +308,7 @@ public class ChatService {
             );
         }
         int userUnread = threadRepository.findByParticipantEmail(email.trim().toLowerCase())
+                .filter(t -> !isExpiredDeactivated(t))
                 .map(ChatThread::getUnreadByUser)
                 .orElse(0);
         return Map.of(
@@ -223,6 +316,20 @@ public class ChatService {
                 "threadsWithUnread", userUnread > 0 ? 1 : 0,
                 "isAdmin", false
         );
+    }
+
+    private boolean isExpiredDeactivated(ChatThread thread) {
+        return thread != null
+                && thread.isDeletedByAdmin()
+                && thread.getPermanentDeleteAt() != null
+                && !Instant.now().isBefore(thread.getPermanentDeleteAt());
+    }
+
+    private void permanentlyDeleteThread(ChatThread thread) {
+        if (thread == null || thread.getId() == null) return;
+        messageRepository.deleteByThreadId(thread.getId());
+        threadRepository.delete(thread);
+        threadRepository.flush();
     }
 
     private ChatMessage saveEncryptedMessage(
@@ -284,6 +391,17 @@ public class ChatService {
         map.put("unreadByUser", t.getUnreadByUser());
         map.put("lastMessageAt", t.getLastMessageAt());
         map.put("createdAt", t.getCreatedAt());
+        boolean deactivated = t.isDeletedByAdmin();
+        map.put("deactivated", deactivated);
+        map.put("deletedByAdmin", deactivated);
+        map.put("deletedByAdminAt", t.getDeletedByAdminAt());
+        map.put("permanentDeleteAt", t.getPermanentDeleteAt());
+        if (deactivated && t.getPermanentDeleteAt() != null) {
+            long secondsLeft = Math.max(0L, Duration.between(Instant.now(), t.getPermanentDeleteAt()).getSeconds());
+            long daysRemaining = (long) Math.ceil(secondsLeft / 86400.0);
+            map.put("daysRemaining", daysRemaining);
+            map.put("deactivationWarning", DEACTIVATION_WARNING);
+        }
         return map;
     }
 

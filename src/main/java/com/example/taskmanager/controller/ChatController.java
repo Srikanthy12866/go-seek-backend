@@ -68,6 +68,12 @@ public class ChatController {
         return chatService.startThreadAsAdmin(body.get("email"), body.get("name"));
     }
 
+    @DeleteMapping("/admin/threads/{threadId}")
+    public Map<String, Object> deleteThread(@PathVariable Long threadId) {
+        hasAuthority(AppAuth.CHAT_ADMIN);
+        return chatService.deleteThreadAsAdmin(threadId);
+    }
+
     @GetMapping("/admin/threads/{threadId}/messages")
     public Map<String, Object> getThreadMessages(@PathVariable Long threadId) {
         hasAuthority(AppAuth.CHAT_ADMIN);
