@@ -27,7 +27,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     public JwtAuthenticationFilter(
             JwtService jwtService,
-            @Value("${app.security.admin-emails:srikanthy12866@gmail.com,sonicc12866@gmail.com}") String adminEmailsCsv) {
+            @Value("${app.security.admin-emails:srikanthy12866@gmail.com}") String adminEmailsCsv) {
         this.jwtService = jwtService;
         this.adminEmails = Arrays.stream(adminEmailsCsv.split(","))
                 .map(String::trim)

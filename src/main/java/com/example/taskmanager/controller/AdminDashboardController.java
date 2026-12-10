@@ -42,7 +42,7 @@ public class AdminDashboardController {
             ContactMessageRepository contactMessageRepository,
             EmailService emailService,
             InterServiceHealthCheckService healthCheckService,
-            @Value("${app.security.admin-emails:srikanthy12866@gmail.com,sonicc12866@gmail.com}") String adminEmailsCsv,
+            @Value("${app.security.admin-emails:srikanthy12866@gmail.com}") String adminEmailsCsv,
             @Value("${app.services.auth-url:https://auth-service-v3f4.onrender.com}") String authServiceUrl) {
         this.ticketRepository = ticketRepository;
         this.contactMessageRepository = contactMessageRepository;
