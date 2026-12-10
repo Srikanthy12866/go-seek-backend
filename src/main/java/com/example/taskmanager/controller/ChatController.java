@@ -1,12 +1,14 @@
 package com.example.taskmanager.controller;
 
+import com.example.taskmanager.security.AppAuth;
 import com.example.taskmanager.security.JwtUserDetails;
 import com.example.taskmanager.service.ChatService;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+
+import static com.example.taskmanager.security.AuthGuard.hasAuthority;
 
 import java.time.Instant;
 import java.util.List;
@@ -24,6 +26,7 @@ public class ChatController {
 
     @GetMapping("/my")
     public Map<String, Object> getMyChat(Authentication authentication) {
+        hasAuthority(AppAuth.CHAT_CLIENT);
         String email = requireEmail(authentication);
         JwtUserDetails details = extractDetails(authentication);
         return chatService.getMyThreadAndMessages(email, details.name(), details.userId(), details.createdAt());
@@ -34,6 +37,7 @@ public class ChatController {
     public Map<String, Object> sendMyMessage(
             @RequestBody Map<String, String> body,
             Authentication authentication) {
+        hasAuthority(AppAuth.CHAT_CLIENT);
         String email = requireEmail(authentication);
         JwtUserDetails details = extractDetails(authentication);
         return chatService.sendMessageAsUser(
@@ -47,35 +51,36 @@ public class ChatController {
 
     @GetMapping("/notifications/unread")
     public Map<String, Object> getUnreadNotifications(Authentication authentication) {
+        hasAuthority(AppAuth.CHAT_ADMIN, AppAuth.CHAT_CLIENT);
         String email = requireEmail(authentication);
         return chatService.getUnreadSummary(email, isAdmin(authentication));
     }
 
     @GetMapping("/admin/threads")
-    @PreAuthorize("hasRole('ADMIN')")
     public List<Map<String, Object>> listAllThreads() {
+        hasAuthority(AppAuth.CHAT_ADMIN);
         return chatService.listAllThreadsForAdmin();
     }
 
     @PostMapping("/admin/threads/start")
-    @PreAuthorize("hasRole('ADMIN')")
     public Map<String, Object> startThread(@RequestBody Map<String, String> body) {
+        hasAuthority(AppAuth.CHAT_ADMIN);
         return chatService.startThreadAsAdmin(body.get("email"), body.get("name"));
     }
 
     @GetMapping("/admin/threads/{threadId}/messages")
-    @PreAuthorize("hasRole('ADMIN')")
     public Map<String, Object> getThreadMessages(@PathVariable Long threadId) {
+        hasAuthority(AppAuth.CHAT_ADMIN);
         return chatService.getThreadMessagesForAdmin(threadId);
     }
 
     @PostMapping("/admin/threads/{threadId}/messages")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('ADMIN')")
     public Map<String, Object> replyAsAdmin(
             @PathVariable Long threadId,
             @RequestBody Map<String, String> body,
             Authentication authentication) {
+        hasAuthority(AppAuth.CHAT_ADMIN);
         String adminEmail = requireEmail(authentication);
         JwtUserDetails details = extractDetails(authentication);
         return chatService.sendMessageAsAdmin(threadId, adminEmail, details.name(), body.get("content"));

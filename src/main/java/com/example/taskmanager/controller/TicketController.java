@@ -2,13 +2,15 @@ package com.example.taskmanager.controller;
 
 import com.example.taskmanager.dto.TicketRequest;
 import com.example.taskmanager.dto.TicketResponse;
+import com.example.taskmanager.security.AppAuth;
 import com.example.taskmanager.service.TicketService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+
+import static com.example.taskmanager.security.AuthGuard.hasAuthority;
 
 import java.util.List;
 import java.util.Map;
@@ -50,6 +52,7 @@ public class TicketController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String email,
             Authentication authentication) {
+        hasAuthority(AppAuth.TICKETS_ADMIN, AppAuth.TICKETS_CLIENT);
         String callerEmail = requireAuthenticatedEmail(authentication);
         boolean isAdmin = hasAdminRole(authentication);
         if (isAdmin) {
@@ -66,6 +69,7 @@ public class TicketController {
             @RequestParam(required = false) String source,
             @RequestParam(required = false) String status,
             Authentication authentication) {
+        hasAuthority(AppAuth.TICKETS_CLIENT);
         String callerEmail = requireAuthenticatedEmail(authentication);
         return ticketService.getOwnTickets(callerEmail, source, status);
     }
@@ -74,11 +78,11 @@ public class TicketController {
      * Strictly ADMIN-only endpoint returning all tickets raised across all users & apps.
      */
     @GetMapping("/admin/all")
-    @PreAuthorize("hasRole('ADMIN')")
     public List<TicketResponse> getAllTicketsAdmin(
             @RequestParam(required = false) String source,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String email) {
+        hasAuthority(AppAuth.TICKETS_ADMIN);
         return ticketService.getAllTicketsForAdmin(source, status, email);
     }
 
@@ -103,17 +107,18 @@ public class TicketController {
     public TicketResponse getTicket(
             @PathVariable String code,
             Authentication authentication) {
+        hasAuthority(AppAuth.TICKETS_ADMIN, AppAuth.TICKETS_CLIENT);
         String callerEmail = requireAuthenticatedEmail(authentication);
         boolean isAdmin = hasAdminRole(authentication);
         return ticketService.getByCode(code, callerEmail, isAdmin);
     }
 
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasRole('ADMIN')")
     public TicketResponse updateStatus(
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
             Authentication authentication) {
+        hasAuthority(AppAuth.TICKETS_ADMIN);
         String status = body.getOrDefault("status", "OPEN");
         String resolvedVersion = body.containsKey("resolvedVersion") ? body.get("resolvedVersion") : null;
         String callerEmail = requireAuthenticatedEmail(authentication);
@@ -122,11 +127,11 @@ public class TicketController {
     }
 
     @PatchMapping("/{id}/highlight")
-    @PreAuthorize("hasRole('ADMIN')")
     public TicketResponse updateHighlight(
             @PathVariable Long id,
             @RequestBody Map<String, Object> body,
             Authentication authentication) {
+        hasAuthority(AppAuth.TICKETS_ADMIN);
         Object rawHighlighted = body.get("highlighted");
         boolean highlighted = rawHighlighted instanceof Boolean b
                 ? b

@@ -50,18 +50,35 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     Claims claims = jwtService.validateAndExtractClaims(token);
                     String email = claims.getSubject();
                     String role = jwtService.extractRole(claims);
+                    List<String> roles = jwtService.extractRoles(claims);
+                    List<String> explicitAssetAccess = jwtService.extractAssetAccess(claims);
                     String name = jwtService.extractName(claims);
                     Long userId = jwtService.extractUserId(claims);
                     java.time.Instant createdAt = jwtService.extractCreatedAt(claims);
 
                     if (email != null && !email.isBlank() && SecurityContextHolder.getContext().getAuthentication() == null) {
                         String normalizedEmail = email.trim().toLowerCase();
-                        List<SimpleGrantedAuthority> authorities = new ArrayList<>();
-                        authorities.add(new SimpleGrantedAuthority("ROLE_USER"));
-                        if ("ADMIN".equalsIgnoreCase(role) || adminEmails.contains(normalizedEmail)) {
-                            authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
+                        boolean isAdmin = "ADMIN".equalsIgnoreCase(role)
+                                || roles.contains("ADMIN")
+                                || adminEmails.contains(normalizedEmail);
+
+                        java.util.Set<String> authNames = new java.util.LinkedHashSet<>();
+                        authNames.add("ROLE_USER");
+                        if (isAdmin) {
+                            authNames.add("ROLE_ADMIN");
+                        }
+                        for (String r : roles) {
+                            authNames.add("ROLE_" + r.toUpperCase());
+                        }
+                        if (explicitAssetAccess != null) {
+                            authNames.addAll(explicitAssetAccess);
+                        } else {
+                            authNames.addAll(AssetAccessPermissions.defaultForRoles(roles, isAdmin));
                         }
 
+                        List<SimpleGrantedAuthority> authorities = authNames.stream()
+                                .map(SimpleGrantedAuthority::new)
+                                .toList();
                         var authentication = new UsernamePasswordAuthenticationToken(normalizedEmail, null, authorities);
                         authentication.setDetails(new JwtUserDetails(name, userId, createdAt));
                         SecurityContextHolder.getContext().setAuthentication(authentication);

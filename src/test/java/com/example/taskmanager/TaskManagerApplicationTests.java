@@ -369,4 +369,82 @@ class TaskManagerApplicationTests {
                         .header("Authorization", "Bearer " + newClientToken))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void perApiAssetAccessPermissionEnforcement() throws Exception {
+        Instant now = Instant.now();
+
+        // Admin with ONLY dashboard + admin tickets assets (no client assets, no contacts admin asset)
+        String restrictedAdminToken = jwtService.generateToken(
+                "srikanthy12866@gmail.com",
+                "ADMIN",
+                "Restricted Admin",
+                1L,
+                now,
+                List.of("ADMIN"),
+                List.of("asset:admin:dashboard", "asset:tickets:admin")
+        );
+
+        // Admin with BOTH admin and client asset permissions
+        String dualAccessAdminToken = jwtService.generateToken(
+                "srikanthy12866@gmail.com",
+                "ADMIN",
+                "Full Admin Client",
+                1L,
+                now,
+                List.of("ADMIN", "CLIENT"),
+                List.of("asset:admin:dashboard", "asset:tickets:admin", "asset:tickets:client", "asset:chat:client")
+        );
+
+        // Client with ONLY tickets client asset (no chat client asset)
+        String ticketsOnlyClientToken = jwtService.generateToken(
+                "clientonly@example.com",
+                "CLIENT",
+                "Client Only",
+                88L,
+                now,
+                List.of("CLIENT"),
+                List.of("asset:tickets:client")
+        );
+
+        // Restricted admin: allowed on dashboard & admin tickets, denied on contacts & client APIs
+        mockMvc.perform(get("/api/admin/dashboard").header("Authorization", "Bearer " + restrictedAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessDetails.hasAdminAccess").value(true))
+                .andExpect(jsonPath("$.accessDetails.hasClientAccess").value(false));
+
+        mockMvc.perform(get("/api/tickets/admin/all").header("Authorization", "Bearer " + restrictedAdminToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/contact").header("Authorization", "Bearer " + restrictedAdminToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/tickets/my").header("Authorization", "Bearer " + restrictedAdminToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/chat/my").header("Authorization", "Bearer " + restrictedAdminToken))
+                .andExpect(status().isForbidden());
+
+        // Dual-access admin (ADMIN + CLIENT): allowed on BOTH admin and client APIs
+        mockMvc.perform(get("/api/admin/dashboard").header("Authorization", "Bearer " + dualAccessAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessDetails.hasAdminAccess").value(true))
+                .andExpect(jsonPath("$.accessDetails.hasClientAccess").value(true));
+
+        mockMvc.perform(get("/api/tickets/my").header("Authorization", "Bearer " + dualAccessAdminToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/chat/my").header("Authorization", "Bearer " + dualAccessAdminToken))
+                .andExpect(status().isOk());
+
+        // Tickets-only client: allowed on /api/tickets/my, denied on /api/chat/my and /api/admin/dashboard
+        mockMvc.perform(get("/api/tickets/my").header("Authorization", "Bearer " + ticketsOnlyClientToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/chat/my").header("Authorization", "Bearer " + ticketsOnlyClientToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/admin/dashboard").header("Authorization", "Bearer " + ticketsOnlyClientToken))
+                .andExpect(status().isForbidden());
+    }
 }

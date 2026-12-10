@@ -1,13 +1,15 @@
 package com.example.taskmanager.controller;
 
+import com.example.taskmanager.security.AppAuth;
 import com.example.taskmanager.service.EmailService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import static com.example.taskmanager.security.AuthGuard.hasAuthority;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -23,8 +25,8 @@ public class NotificationAdminController {
     }
 
     @PostMapping("/test")
-    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> sendTestNotification(Authentication authentication) {
+        hasAuthority(AppAuth.ADMIN_NOTIFICATIONS);
         String caller = authentication != null ? authentication.getName() : "admin";
         EmailService.DeliveryResult result = emailService.sendTestNotification(caller);
 

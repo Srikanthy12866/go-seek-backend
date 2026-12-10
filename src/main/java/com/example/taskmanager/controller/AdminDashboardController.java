@@ -5,15 +5,17 @@ import com.example.taskmanager.entity.ContactMessage;
 import com.example.taskmanager.entity.Ticket;
 import com.example.taskmanager.repository.ContactMessageRepository;
 import com.example.taskmanager.repository.TicketRepository;
+import com.example.taskmanager.security.AppAuth;
 import com.example.taskmanager.service.EmailService;
 import com.example.taskmanager.service.InterServiceHealthCheckService;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import static com.example.taskmanager.security.AuthGuard.hasAuthority;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -56,8 +58,8 @@ public class AdminDashboardController {
     }
 
     @GetMapping("/dashboard")
-    @PreAuthorize("hasRole('ADMIN')")
     public Map<String, Object> getDashboard(Authentication authentication) {
+        hasAuthority(AppAuth.ADMIN_DASHBOARD);
         List<Ticket> allTickets = ticketRepository.findAllByOrderByCreatedAtDesc();
         List<ContactMessage> allContacts = contactMessageRepository.findAllByOrderByCreatedAtDesc();
 
@@ -181,24 +183,23 @@ public class AdminDashboardController {
                 "lastChecked", healthCheckService.getLastCheckedTime()
         ));
 
-        List<String> roles = authentication != null
+        List<String> allAuthorities = authentication != null
                 ? authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority).sorted().toList()
                 : List.of();
+        List<String> roles = allAuthorities.stream().filter(a -> a.startsWith("ROLE_")).toList();
+        List<String> assetAccess = allAuthorities.stream().filter(a -> a.startsWith("asset:")).toList();
+        boolean hasAdminAccess = roles.contains("ROLE_ADMIN") || assetAccess.stream().anyMatch(a -> a.contains(":admin"));
+        boolean hasClientAccess = roles.contains("ROLE_CLIENT") || assetAccess.stream().anyMatch(a -> a.endsWith(":client"));
 
         Map<String, Object> accessDetails = new LinkedHashMap<>();
         accessDetails.put("adminEmail", authentication != null ? authentication.getName() : "");
         accessDetails.put("roles", roles);
+        accessDetails.put("assetAccess", assetAccess);
+        accessDetails.put("permissions", assetAccess);
+        accessDetails.put("hasAdminAccess", hasAdminAccess);
+        accessDetails.put("hasClientAccess", hasClientAccess);
+        accessDetails.put("availableAssets", com.example.taskmanager.security.AssetAccessPermissions.ALL_ASSETS);
         accessDetails.put("configuredAdminEmails", configuredAdminEmails);
-        accessDetails.put("permissions", List.of(
-                "tickets:read:all",
-                "tickets:status:update",
-                "tickets:highlight:manage",
-                "contacts:read:all",
-                "analytics:dashboard:view",
-                "users:overview:view",
-                "notifications:test:send",
-                "resume:upload"
-        ));
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("summary", summary);

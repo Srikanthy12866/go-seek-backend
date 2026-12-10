@@ -1,5 +1,6 @@
 package com.example.taskmanager.controller;
 
+import com.example.taskmanager.security.AppAuth;
 import com.example.taskmanager.service.ResumeService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -9,6 +10,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+
+import static com.example.taskmanager.security.AuthGuard.hasAuthority;
 
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -75,6 +78,7 @@ public class ResumeController {
     public ResponseEntity<?> uploadResume(
             @RequestParam("file") MultipartFile file,
             Authentication authentication) {
+        hasAuthority(AppAuth.RESUME_ADMIN);
         if (authentication == null || !authentication.isAuthenticated()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Authentication required to upload resume"));
         }

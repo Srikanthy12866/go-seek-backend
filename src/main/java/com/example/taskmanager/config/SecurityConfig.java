@@ -1,5 +1,6 @@
 package com.example.taskmanager.config;
 
+import com.example.taskmanager.security.AppAuth;
 import com.example.taskmanager.security.JwtAuthenticationFilter;
 import com.example.taskmanager.security.RateLimitingFilter;
 import jakarta.servlet.http.HttpServletResponse;
@@ -9,7 +10,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
-import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -27,7 +27,6 @@ import java.util.Set;
 
 @Configuration
 @EnableWebSecurity
-@EnableMethodSecurity
 public class SecurityConfig {
 
     @Bean
@@ -55,7 +54,7 @@ public class SecurityConfig {
                         .accessDeniedHandler((request, response, accessDeniedException) -> {
                             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
                             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                            response.getWriter().write("{\"status\":403,\"error\":\"Forbidden\",\"message\":\"Access denied. Administrator privileges required.\"}");
+                            response.getWriter().write("{\"status\":403,\"error\":\"Forbidden\",\"message\":\"Access denied. Insufficient permissions.\"}");
                         })
                 )
                 .authorizeHttpRequests(auth -> auth
@@ -73,17 +72,24 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/tickets").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/tickets/track/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/tickets/highlighted").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/tickets/my").authenticated()
-                        .requestMatchers("/api/tickets/admin/**").hasRole("ADMIN")
-                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PATCH, "/api/tickets/*/status").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PATCH, "/api/tickets/*/highlight").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/contact").hasRole("ADMIN")
-                        .requestMatchers("/api/contact/**").hasRole("ADMIN")
-                        .requestMatchers("/api/chat/admin/**").hasRole("ADMIN")
-                        .requestMatchers("/api/chat/**").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/api/resume/upload").hasRole("ADMIN")
-                        .requestMatchers("/api/tickets/**").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/tickets/my").hasAuthority(AppAuth.TICKETS_CLIENT.authority())
+                        .requestMatchers("/api/tickets/admin/**").hasAuthority(AppAuth.TICKETS_ADMIN.authority())
+                        .requestMatchers(HttpMethod.PATCH, "/api/tickets/*/status").hasAuthority(AppAuth.TICKETS_ADMIN.authority())
+                        .requestMatchers(HttpMethod.PATCH, "/api/tickets/*/highlight").hasAuthority(AppAuth.TICKETS_ADMIN.authority())
+                        .requestMatchers("/api/tickets/**").hasAnyAuthority(
+                                AppAuth.TICKETS_ADMIN.authority(),
+                                AppAuth.TICKETS_CLIENT.authority())
+                        .requestMatchers(HttpMethod.GET, "/api/admin/dashboard").hasAuthority(AppAuth.ADMIN_DASHBOARD.authority())
+                        .requestMatchers(HttpMethod.POST, "/api/admin/notifications/test").hasAuthority(AppAuth.ADMIN_NOTIFICATIONS.authority())
+                        .requestMatchers("/api/admin/**").hasAuthority(AppAuth.ADMIN.authority())
+                        .requestMatchers("/api/contact", "/api/contact/**").hasAuthority(AppAuth.CONTACTS_ADMIN.authority())
+                        .requestMatchers("/api/chat/admin/**").hasAuthority(AppAuth.CHAT_ADMIN.authority())
+                        .requestMatchers("/api/chat/my", "/api/chat/my/**").hasAuthority(AppAuth.CHAT_CLIENT.authority())
+                        .requestMatchers("/api/chat/**").hasAnyAuthority(
+                                AppAuth.CHAT_ADMIN.authority(),
+                                AppAuth.CHAT_CLIENT.authority())
+                        .requestMatchers(HttpMethod.POST, "/api/resume/upload").hasAuthority(AppAuth.RESUME_ADMIN.authority())
+                        .requestMatchers("/api/tasks/**").hasAuthority(AppAuth.TASKS_CLIENT.authority())
                         .anyRequest().authenticated())
                 .addFilterBefore(rateLimitingFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)

@@ -64,6 +64,17 @@ public class JwtService {
     }
 
     public String generateToken(String subject, String role, String name, Long userId, Instant createdAt) {
+        return generateToken(subject, role, name, userId, createdAt, null, null);
+    }
+
+    public String generateToken(
+            String subject,
+            String role,
+            String name,
+            Long userId,
+            Instant createdAt,
+            java.util.List<String> roles,
+            java.util.List<String> assetAccess) {
         Instant now = Instant.now();
         Instant expiry = now.plusSeconds(expirationMinutes * 60);
         String normalizedRole = (role == null || role.isBlank()) ? "USER" : role.trim().toUpperCase();
@@ -83,6 +94,12 @@ public class JwtService {
         }
         if (createdAt != null) {
             builder.claim("createdAt", createdAt.toString());
+        }
+        if (roles != null && !roles.isEmpty()) {
+            builder.claim("roles", roles);
+        }
+        if (assetAccess != null) {
+            builder.claim("assetAccess", assetAccess);
         }
         return builder.signWith(key).compact();
     }
@@ -134,6 +151,37 @@ public class JwtService {
             } catch (Exception ignored) {
                 return null;
             }
+        }
+        return null;
+    }
+
+    public java.util.List<String> extractRoles(Claims claims) {
+        Object raw = claims.get("roles");
+        if (raw instanceof java.util.Collection<?> col) {
+            java.util.List<String> out = new java.util.ArrayList<>();
+            for (Object item : col) {
+                if (item != null && !item.toString().isBlank()) {
+                    out.add(item.toString().trim().toUpperCase());
+                }
+            }
+            if (!out.isEmpty()) return java.util.List.copyOf(out);
+        }
+        return java.util.List.of(extractRole(claims));
+    }
+
+    public java.util.List<String> extractAssetAccess(Claims claims) {
+        Object raw = claims.get("assetAccess");
+        if (raw == null) {
+            raw = claims.get("permissions");
+        }
+        if (raw instanceof java.util.Collection<?> col) {
+            java.util.List<String> out = new java.util.ArrayList<>();
+            for (Object item : col) {
+                if (item != null && !item.toString().isBlank()) {
+                    out.add(item.toString().trim().toLowerCase());
+                }
+            }
+            return java.util.List.copyOf(out);
         }
         return null;
     }
