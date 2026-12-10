@@ -31,7 +31,10 @@ public class GrievanceService {
             String userEmail,
             String category,
             String subject,
-            String description) {
+            String description,
+            String locationInfo,
+            String ipDetails,
+            String systemDetails) {
         if (userEmail == null || userEmail.isBlank() || !userEmail.contains("@")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid email address is required to file a grievance.");
         }
@@ -54,9 +57,17 @@ public class GrievanceService {
         g.setCategory((category != null && !category.trim().isBlank()) ? category.trim() : "General");
         g.setSubject(subject.trim());
         g.setDescription(description.trim());
+        g.setLocationInfo(locationInfo != null ? truncate(locationInfo.trim(), 490) : null);
+        g.setIpDetails(ipDetails != null ? truncate(ipDetails.trim(), 490) : null);
+        g.setSystemDetails(systemDetails != null ? truncate(systemDetails.trim(), 2000) : null);
         g.setStatus("OPEN");
 
         return grievanceRepository.save(g);
+    }
+
+    private static String truncate(String val, int max) {
+        if (val == null) return null;
+        return val.length() <= max ? val : val.substring(0, max);
     }
 
     @Transactional(readOnly = true)

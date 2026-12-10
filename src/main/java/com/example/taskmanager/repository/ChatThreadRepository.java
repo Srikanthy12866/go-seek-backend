@@ -9,6 +9,7 @@ import java.util.Optional;
 
 public interface ChatThreadRepository extends JpaRepository<ChatThread, Long> {
     Optional<ChatThread> findByParticipantEmail(String participantEmail);
+    Optional<ChatThread> findByParticipantEmailIgnoreCase(String participantEmail);
     List<ChatThread> findAllByOrderByLastMessageAtDesc();
     List<ChatThread> findByDeletedByAdminFalseOrDeletedByAdminIsNullOrderByLastMessageAtDesc();
     List<ChatThread> findByDeletedByAdminTrueAndPermanentDeleteAtBefore(Instant cutoff);

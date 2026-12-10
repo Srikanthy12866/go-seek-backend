@@ -66,13 +66,15 @@ public class InternalUserDataController {
         String normalizedEmail = email.trim().toLowerCase();
         int threadsRemoved = 0;
 
-        var threadOpt = chatThreadRepository.findByParticipantEmail(normalizedEmail);
+        var threadOpt = chatThreadRepository.findByParticipantEmailIgnoreCase(normalizedEmail);
         if (threadOpt.isPresent()) {
             chatMessageRepository.deleteByThreadId(threadOpt.get().getId());
             chatThreadRepository.delete(threadOpt.get());
+            chatThreadRepository.flush();
             threadsRemoved = 1;
         }
         chatMessageRepository.deleteBySenderEmailIgnoreCase(normalizedEmail);
+        chatMessageRepository.flush();
 
         long ticketsRemoved = ticketRepository.deleteByUserEmailIgnoreCase(normalizedEmail);
         long contactsRemoved = contactMessageRepository.deleteByEmailIgnoreCase(normalizedEmail);

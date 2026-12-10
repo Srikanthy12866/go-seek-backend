@@ -4,6 +4,7 @@ import com.example.taskmanager.entity.Grievance;
 import com.example.taskmanager.security.AppAuth;
 import com.example.taskmanager.security.JwtUserDetails;
 import com.example.taskmanager.service.GrievanceService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -28,7 +29,8 @@ public class GrievanceController {
     @ResponseStatus(HttpStatus.CREATED)
     public Grievance fileGrievance(
             @RequestBody Map<String, String> body,
-            Authentication authentication) {
+            Authentication authentication,
+            HttpServletRequest request) {
         String email = body.get("email");
         String name = body.get("name");
         if (authentication != null && authentication.isAuthenticated()
@@ -39,12 +41,25 @@ public class GrievanceController {
                 name = details.name();
             }
         }
+        String ipDetails = body.get("ipDetails");
+        if (ipDetails == null || ipDetails.isBlank()) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            String remoteIp = (forwarded != null && !forwarded.isBlank())
+                    ? forwarded.split(",")[0].trim()
+                    : request.getRemoteAddr();
+            if (remoteIp != null && !remoteIp.isBlank()) {
+                ipDetails = "IP: " + remoteIp;
+            }
+        }
         return grievanceService.createGrievance(
                 name,
                 email,
                 body.get("category"),
                 body.get("subject"),
-                body.get("description")
+                body.get("description"),
+                body.get("locationInfo"),
+                ipDetails,
+                body.get("systemDetails")
         );
     }
 

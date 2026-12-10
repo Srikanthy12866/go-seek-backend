@@ -33,6 +33,15 @@ public class Grievance {
     @Column(name = "description", nullable = false, columnDefinition = "TEXT")
     private String description;
 
+    @Column(name = "location_info", length = 500)
+    private String locationInfo;
+
+    @Column(name = "ip_details", length = 500)
+    private String ipDetails;
+
+    @Column(name = "system_details", columnDefinition = "TEXT")
+    private String systemDetails;
+
     @Column(name = "status", nullable = false, length = 24)
     private String status = "OPEN";
 
@@ -80,6 +89,12 @@ public class Grievance {
     public void setSubject(String subject) { this.subject = subject; }
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+    public String getLocationInfo() { return locationInfo; }
+    public void setLocationInfo(String locationInfo) { this.locationInfo = locationInfo; }
+    public String getIpDetails() { return ipDetails; }
+    public void setIpDetails(String ipDetails) { this.ipDetails = ipDetails; }
+    public String getSystemDetails() { return systemDetails; }
+    public void setSystemDetails(String systemDetails) { this.systemDetails = systemDetails; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public String getAdminReply() { return adminReply; }
